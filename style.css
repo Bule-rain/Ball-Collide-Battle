@@ -1,0 +1,227 @@
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: #0f0f1a;
+    color: #fff;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+}
+
+/* Selection Screen */
+#selection-screen {
+    text-align: center;
+}
+
+#selection-screen h1 {
+    font-size: 48px;
+    margin-bottom: 10px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+#selection-screen p {
+    color: #888;
+    margin-bottom: 40px;
+    font-size: 18px;
+}
+
+#selection-hint {
+    color: #fff;
+    margin-bottom: 30px;
+    font-size: 22px;
+}
+
+.selection-panels {
+    display: flex;
+    gap: 60px;
+    justify-content: center;
+}
+
+.selection-panel {
+    text-align: center;
+}
+
+.selection-panel h3 {
+    font-size: 24px;
+    margin-bottom: 20px;
+    padding: 10px 20px;
+    border-radius: 10px;
+}
+
+.selection-panel:first-child h3 {
+    color: #4361ee;
+    border: 2px solid #4361ee;
+}
+
+.selection-panel:last-child h3 {
+    color: #f72585;
+    border: 2px solid #f72585;
+}
+
+.ball-cards {
+    display: flex;
+    gap: 20px;
+    justify-content: center;
+}
+
+.ball-card {
+    width: 280px;
+    padding: 30px;
+    background: linear-gradient(145deg, #1a1a2e, #16213e);
+    border-radius: 20px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    border: 2px solid transparent;
+}
+
+.ball-card:hover {
+    transform: translateY(-10px);
+    border-color: #667eea;
+    box-shadow: 0 20px 40px rgba(102, 126, 234, 0.3);
+}
+
+.ball-card.selected {
+    transform: translateY(-10px);
+    border-color: #4ade80;
+    box-shadow: 0 20px 40px rgba(74, 222, 128, 0.4);
+}
+
+.ball-card h2 {
+    font-size: 28px;
+    margin-bottom: 15px;
+}
+
+.ball-card.sword h2 {
+    color: #ff6b6b;
+}
+
+.ball-card.archer h2 {
+    color: #4ecdc4;
+}
+
+.ball-card p {
+    color: #aaa;
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.ball-icon {
+    width: 80px;
+    height: 80px;
+    margin: 0 auto 20px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 40px;
+}
+
+.ball-card.sword .ball-icon {
+    background: linear-gradient(135deg, #ff6b6b, #c92a2a);
+}
+
+.ball-card.archer .ball-icon {
+    background: linear-gradient(135deg, #4ecdc4, #099268);
+}
+
+.ball-card.mage h2 {
+    color: #ffa500;
+}
+
+.ball-card.mage .ball-icon {
+    background: linear-gradient(135deg, #ffa500, #ff4500);
+}
+
+.ball-card.scythe {
+    border-color: #9b59b6;
+}
+.ball-card.scythe:hover {
+    background: linear-gradient(135deg, #9b59b6, #6c3483);
+}
+
+.ball-card.scythe h2 {
+    color: #9b59b6;
+}
+
+.ball-card.scythe .ball-icon {
+    background: linear-gradient(135deg, #9b59b6, #6c3483);
+}
+
+/* Game Screen */
+#game-screen {
+    display: none;
+    text-align: center;
+}
+
+#game-canvas {
+    border: 3px solid #fff;
+    border-radius: 10px;
+    background: #1a1a2e;
+}
+
+#game-info {
+    margin-top: 20px;
+    display: flex;
+    justify-content: space-around;
+    font-size: 16px;
+}
+
+.player-info {
+    padding: 15px 30px;
+    background: #1a1a2e;
+    border-radius: 10px;
+}
+
+.player-info.p1 {
+    border: 2px solid #4361ee;
+}
+
+.player-info.p2 {
+    border: 2px solid #f72585;
+}
+
+/* Result Screen */
+#result-screen {
+    display: none;
+    text-align: center;
+}
+
+#result-screen h1 {
+    font-size: 64px;
+    margin-bottom: 20px;
+}
+
+#result-screen.p1-wins h1 {
+    color: #4361ee;
+}
+
+#result-screen.p2-wins h1 {
+    color: #f72585;
+}
+
+#restart-btn {
+    padding: 15px 40px;
+    font-size: 20px;
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    color: #fff;
+    border: none;
+    border-radius: 30px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+}
+
+#restart-btn:hover {
+    transform: scale(1.1);
+    box-shadow: 0 10px 30px rgba(102, 126, 234, 0.5);
+}

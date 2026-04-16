@@ -1,0 +1,794 @@
+// 全局变量定义
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+
+const WALL_THICKNESS = 10;
+const BALL_RADIUS = 20;
+const BALL_SPEED = 150;
+const SWORD_HP = 600;
+const ARCHER_HP = 450;
+const MAGE_HP = 450;
+const SCYTHE_HP = 525;
+const MAX_SPEED_MULTIPLIER = 2.5;
+const MAX_HP = Math.max(SWORD_HP, ARCHER_HP, MAGE_HP, SCYTHE_HP);
+
+// 场地缩小相关
+const INITIAL_BOUNDS = { x: 0, y: 0, width: 500, height: 500 };
+const MIN_BOUNDS_RATIO = 0.35;
+let currentBounds = { ...INITIAL_BOUNDS };
+
+let gameState = 'selection';
+let player1Type = null;
+let player2Type = null;
+let lastTime = 0;
+let gameTime = 0;
+
+let player1 = null;
+let player2 = null;
+let hitEffects = [];
+
+// 小球类定义
+class Ball {
+    constructor(x, y, type, color, isPlayer1) {
+        this.x = x;
+        this.y = y;
+        this.type = type;
+        this.color = color;
+        this.isPlayer1 = isPlayer1;
+        this.hp = type === 'sword' ? SWORD_HP : (type === 'archer' ? ARCHER_HP : (type === 'mage' ? MAGE_HP : SCYTHE_HP));
+        this.maxHp = this.hp;
+        this.vx = 0;
+        this.vy = 0;
+        this.speedMultiplier = 1;
+
+        // 类型专属属性初始化
+        if (type === 'sword') {
+            this.blades = [];
+            for (let i = 0; i < 3; i++) {
+                this.blades.push({
+                    angle: (Math.PI * 2 / 3) * i,
+                    radius: 40,
+                    damage: 15,
+                    size: 15
+                });
+            }
+            this.bladeSpeed = 3;
+            this.bladeCooldown = 0;
+        } else if (type === 'archer') {
+            this.arrows = [];
+            this.shootInterval = 1;
+            this.minInterval = 0.2;
+            this.baseDamage = 10;
+            this.arrowSpeed = 400;
+            this.speedUpTimer = 0;
+            this.shootTimer = 0;
+        } else if (type === 'mage') {
+            this.fireballs = [];
+            this.shootInterval = 2.0;
+            this.baseDamage = 5;
+            this.fireballSpeed = 250;
+            this.nextFireballCount = 3;
+            this.fireballCooldown = 0;
+        } else if (type === 'scythe') {
+            this.scythe = {
+                angle: 0,
+                radius: 65,
+                damage: 1,
+                size: 22
+            };
+            this.scytheCooldown = 0;
+            this.bleedCooldown = 0;
+            this.bleedDamage = 1;
+            this.bleedInterval = 1;
+            this.minBleedInterval = 0.5;
+            this.targetBleedTimers = {};
+            this.scytheSpeed = 4;
+            this.scytheSpeedMultiplier = 1;
+            this.speedUpTimer = 0;
+            this.bleedSpeedUpTimer = 0;
+        }
+    }
+
+    initVelocity() {
+        const angle = Math.random() * Math.PI * 2;
+        if (this.isPlayer1) {
+            this.vx = Math.cos(angle) * BALL_SPEED;
+            this.vy = Math.sin(angle) * BALL_SPEED;
+        } else {
+            const angle2 = Math.random() * Math.PI * 2;
+            this.vx = Math.cos(angle2) * BALL_SPEED;
+            this.vy = Math.sin(angle2) * BALL_SPEED;
+        }
+    }
+
+    update(dt) {
+        // 速度随时间对数增长
+        const speedMult = 1 + Math.log(1 + gameTime * 0.15) * (MAX_SPEED_MULTIPLIER - 1) / Math.log(1 + 20 * 0.15);
+
+        this.x += this.vx * speedMult * dt;
+        this.y += this.vy * speedMult * dt;
+
+        // 墙壁碰撞检测
+        const leftBound = currentBounds.x + WALL_THICKNESS;
+        const rightBound = currentBounds.x + currentBounds.width - WALL_THICKNESS;
+        const topBound = currentBounds.y + WALL_THICKNESS;
+        const bottomBound = currentBounds.y + currentBounds.height - WALL_THICKNESS;
+
+        if (this.x - BALL_RADIUS < leftBound) {
+            this.x = leftBound + BALL_RADIUS;
+            this.vx = Math.abs(this.vx);
+        }
+        if (this.x + BALL_RADIUS > rightBound) {
+            this.x = rightBound - BALL_RADIUS;
+            this.vx = -Math.abs(this.vx);
+        }
+        if (this.y - BALL_RADIUS < topBound) {
+            this.y = topBound + BALL_RADIUS;
+            this.vy = Math.abs(this.vy);
+        }
+        if (this.y + BALL_RADIUS > bottomBound) {
+            this.y = bottomBound - BALL_RADIUS;
+            this.vy = -Math.abs(this.vy);
+        }
+
+        // 类型专属更新逻辑
+        if (this.type === 'sword') {
+            if (this.bladeCooldown > 0) {
+                this.bladeCooldown -= dt;
+            }
+            for (let blade of this.blades) {
+                blade.radius += 2 * dt;
+                blade.angle += this.bladeSpeed * dt;
+            }
+        } else if (this.type === 'archer') {
+            this.speedUpTimer += dt;
+            if (this.speedUpTimer >= 3) {
+                this.speedUpTimer = 0;
+                this.shootInterval = Math.max(this.minInterval, this.shootInterval * 0.8);
+                this.speedMultiplier += 0.2;
+            }
+
+            this.shootTimer += dt;
+            if (this.shootTimer >= this.shootInterval) {
+                this.shootTimer = 0;
+                this.shootArrow();
+            }
+
+            for (let i = this.arrows.length - 1; i >= 0; i--) {
+                const arrow = this.arrows[i];
+                arrow.x += arrow.vx * dt;
+                arrow.y += arrow.vy * dt;
+                if (arrow.x < currentBounds.x || arrow.x > currentBounds.x + currentBounds.width ||
+                    arrow.y < currentBounds.y || arrow.y > currentBounds.y + currentBounds.height) {
+                    this.arrows.splice(i, 1);
+                }
+            }
+        } else if (this.type === 'mage') {
+            this.speedMultiplier += 0.1 * dt;
+
+            this.fireballCooldown -= dt;
+            if (this.fireballCooldown <= 0) {
+                this.shootFireballs();
+                this.fireballCooldown = Math.max(0.1, this.shootInterval / this.speedMultiplier);
+            }
+
+            for (let i = this.fireballs.length - 1; i >= 0; i--) {
+                const fb = this.fireballs[i];
+
+                fb.x += fb.vx * this.speedMultiplier * dt;
+                fb.y += fb.vy * this.speedMultiplier * dt;
+
+                if (fb.x < currentBounds.x || fb.x > currentBounds.x + currentBounds.width ||
+                    fb.y < currentBounds.y || fb.y > currentBounds.y + currentBounds.height) {
+                    this.fireballs.splice(i, 1);
+                }
+            }
+        } else if (this.type === 'scythe') {
+            this.speedUpTimer += dt;
+            if (this.speedUpTimer >= 3) {
+                this.speedUpTimer = 0;
+                this.scytheSpeedMultiplier += 0.15;
+            }
+
+            this.bleedSpeedUpTimer += dt;
+            if (this.bleedSpeedUpTimer >= 4) {
+                this.bleedSpeedUpTimer = 0;
+                this.bleedInterval = Math.max(this.minBleedInterval, this.bleedInterval - 0.1);
+            }
+
+            this.scythe.angle += this.scytheSpeed * this.scytheSpeedMultiplier * dt;
+
+            this.scytheCooldown -= dt;
+
+            if (this.bleedCooldown > 0) {
+                this.bleedCooldown -= dt;
+            } else {
+                for (let targetId in this.targetBleedTimers) {
+                    const target = targetId === 'player1' ? player1 : player2;
+                    if (target && this.targetBleedTimers[targetId] > 0) {
+                        target.hp = Math.max(0, target.hp - this.bleedDamage);
+                        createHitEffect(target.x, target.y);
+                        this.targetBleedTimers[targetId] -= 1;
+                        if (this.targetBleedTimers[targetId] <= 0) {
+                            delete this.targetBleedTimers[targetId];
+                        }
+                    }
+                }
+                this.bleedCooldown = 1;
+            }
+        }
+    }
+
+    shootArrow() {
+        const target = this.isPlayer1 ? player2 : player1;
+        if (!target) return;
+
+        const dx = target.x - this.x;
+        const dy = target.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const vx = (dx / dist) * this.arrowSpeed;
+        const vy = (dy / dist) * this.arrowSpeed;
+
+        this.arrows.push({
+            x: this.x,
+            y: this.y,
+            vx: vx,
+            vy: vy,
+            damage: this.baseDamage
+        });
+    }
+
+    shootFireballs() {
+        const target = this.isPlayer1 ? player2 : player1;
+        if (!target) return;
+
+        const count = this.nextFireballCount;
+        const baseAngle = Math.atan2(target.y - this.y, target.x - this.x);
+
+        for (let i = 0; i < count; i++) {
+            const spreadAngle = (i - (count - 1) / 2) * 0.3;
+            const angle = baseAngle + spreadAngle;
+            const vx = Math.cos(angle) * this.fireballSpeed;
+            const vy = Math.sin(angle) * this.fireballSpeed;
+
+            this.fireballs.push({
+                x: this.x,
+                y: this.y,
+                vx: vx,
+                vy: vy,
+                damage: this.baseDamage,
+                size: 10
+            });
+        }
+    }
+
+    getBladePositions() {
+        if (this.type !== 'sword') return [];
+        return this.blades.map(blade => ({
+            x: this.x + Math.cos(blade.angle) * blade.radius,
+            y: this.y + Math.sin(blade.angle) * blade.radius,
+            angle: blade.angle,
+            size: blade.size
+        }));
+    }
+
+    getScythePosition() {
+        if (this.type !== 'scythe') return null;
+        return {
+            x: this.x + Math.cos(this.scythe.angle) * this.scythe.radius,
+            y: this.y + Math.sin(this.scythe.angle) * this.scythe.radius,
+            angle: this.scythe.angle,
+            size: this.scythe.size
+        };
+    }
+
+    draw() {
+        // 绘制小球
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, BALL_RADIUS, 0, Math.PI * 2);
+        ctx.fillStyle = this.color;
+        ctx.fill();
+        ctx.closePath();
+
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // 类型专属绘制
+        if (this.type === 'sword') {
+            const blades = this.getBladePositions();
+            for (let blade of blades) {
+                ctx.save();
+                ctx.translate(blade.x, blade.y);
+                ctx.rotate(blade.angle + Math.PI / 2);
+
+                ctx.beginPath();
+                ctx.moveTo(0, -blade.size);
+                ctx.lineTo(5, blade.size / 2);
+                ctx.lineTo(-5, blade.size / 2);
+                ctx.closePath();
+                ctx.fillStyle = '#ff6b6b';
+                ctx.fill();
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+                ctx.restore();
+            }
+        } else if (this.type === 'scythe') {
+            const scythe = this.getScythePosition();
+            if (scythe) {
+                ctx.save();
+                ctx.translate(scythe.x, scythe.y);
+                ctx.rotate(scythe.angle + Math.PI / 2);
+
+                ctx.beginPath();
+                ctx.moveTo(0, -scythe.size);
+                ctx.quadraticCurveTo(scythe.size * 0.8, 0, 0, scythe.size * 0.3);
+                ctx.lineTo(-3, scythe.size * 0.3);
+                ctx.quadraticCurveTo(-scythe.size * 0.5, 0, -3, -scythe.size * 0.8);
+                ctx.closePath();
+                ctx.fillStyle = '#9b59b6';
+                ctx.fill();
+                ctx.strokeStyle = '#e8daef';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.restore();
+            }
+        } else if (this.type === 'mage') {
+            ctx.save();
+            const gradient = ctx.createRadialGradient(this.x, this.y, BALL_RADIUS, this.x, this.y, BALL_RADIUS + 15);
+            gradient.addColorStop(0, 'rgba(255, 100, 0, 0.4)');
+            gradient.addColorStop(1, 'rgba(255, 50, 0, 0)');
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, BALL_RADIUS + 15, 0, Math.PI * 2);
+            ctx.fillStyle = gradient;
+            ctx.fill();
+            ctx.restore();
+
+            for (let fb of this.fireballs) {
+                ctx.save();
+                ctx.translate(fb.x, fb.y);
+
+                const glowGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, fb.size * 2.5);
+                glowGradient.addColorStop(0, 'rgba(255, 100, 0, 0.6)');
+                glowGradient.addColorStop(0.5, 'rgba(255, 50, 0, 0.3)');
+                glowGradient.addColorStop(1, 'rgba(255, 0, 0, 0)');
+                ctx.beginPath();
+                ctx.arc(0, 0, fb.size * 2.5, 0, Math.PI * 2);
+                ctx.fillStyle = glowGradient;
+                ctx.fill();
+
+                const coreGradient = ctx.createRadialGradient(0, -fb.size * 0.3, 0, 0, 0, fb.size);
+                coreGradient.addColorStop(0, '#ffffff');
+                coreGradient.addColorStop(0.2, '#ffff00');
+                coreGradient.addColorStop(0.5, '#ff8c00');
+                coreGradient.addColorStop(1, '#ff0000');
+                ctx.beginPath();
+                ctx.arc(0, 0, fb.size, 0, Math.PI * 2);
+                ctx.fillStyle = coreGradient;
+                ctx.fill();
+
+                ctx.strokeStyle = '#ff6600';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                for (let i = 0; i < 3; i++) {
+                    const tailAngle = Math.atan2(fb.vy, fb.vx) + Math.PI + (i - 1) * 0.4;
+                    const tailX = Math.cos(tailAngle) * fb.size * 0.8;
+                    const tailY = Math.sin(tailAngle) * fb.size * 0.8;
+                    const tailSize = fb.size * (0.6 - i * 0.15);
+                    const tailAlpha = 0.7 - i * 0.2;
+
+                    const tailGradient = ctx.createRadialGradient(tailX, tailY, 0, tailX, tailY, tailSize);
+                    tailGradient.addColorStop(0, `rgba(255, 200, 0, ${tailAlpha})`);
+                    tailGradient.addColorStop(1, `rgba(255, 100, 0, 0)`);
+                    ctx.beginPath();
+                    ctx.arc(tailX, tailY, tailSize, 0, Math.PI * 2);
+                    ctx.fillStyle = tailGradient;
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+        } else if (this.type === 'archer') {
+            for (let arrow of this.arrows) {
+                ctx.save();
+                ctx.translate(arrow.x, arrow.y);
+                const angle = Math.atan2(arrow.vy, arrow.vx);
+                ctx.rotate(angle);
+
+                ctx.beginPath();
+                ctx.moveTo(15, 0);
+                ctx.lineTo(-10, 5);
+                ctx.lineTo(-10, -5);
+                ctx.closePath();
+                ctx.fillStyle = '#4ecdc4';
+                ctx.fill();
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        // 绘制血条
+        const hpBarWidth = 60;
+        const hpBarHeight = 8;
+        const hpPercent = this.hp / this.maxHp;
+
+        ctx.fillStyle = '#333';
+        ctx.fillRect(this.x - hpBarWidth / 2, this.y - BALL_RADIUS - 20, hpBarWidth, hpBarHeight);
+
+        ctx.fillStyle = hpPercent > 0.5 ? '#4ade80' : hpPercent > 0.25 ? '#fbbf24' : '#ef4444';
+        ctx.fillRect(this.x - hpBarWidth / 2, this.y - BALL_RADIUS - 20, hpBarWidth * hpPercent, hpBarHeight);
+
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(this.x - hpBarWidth / 2, this.y - BALL_RADIUS - 20, hpBarWidth, hpBarHeight);
+    }
+}
+
+// 碰撞检测相关函数
+function checkBallCollision() {
+    if (!player1 || !player2) return;
+
+    const dx = player2.x - player1.x;
+    const dy = player2.y - player1.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    const minDist = BALL_RADIUS * 2;
+
+    if (dist < minDist && dist > 0.001) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+
+        const dvx = player1.vx - player2.vx;
+        const dvy = player1.vy - player2.vy;
+        const dvn = dvx * nx + dvy * ny;
+
+        if (dvn > 0) {
+            player1.vx -= dvn * nx;
+            player1.vy -= dvn * ny;
+            player2.vx += dvn * nx;
+            player2.vy += dvn * ny;
+
+            const overlap = minDist - dist;
+            player1.x -= overlap / 2 * nx;
+            player1.y -= overlap / 2 * ny;
+            player2.x += overlap / 2 * nx;
+            player2.y += overlap / 2 * ny;
+        }
+    } else if (dist <= 0.001 && dist > 0) {
+        player1.x -= 1;
+        player2.x += 1;
+    }
+}
+
+function checkBladeCollision() {
+    if (!player1 || !player2) return;
+
+    const attacker = player1.type === 'sword' ? player1 : (player2.type === 'sword' ? player2 : null);
+    const target = attacker === player1 ? player2 : player1;
+
+    if (!attacker || !target) return;
+    if (attacker.bladeCooldown > 0) return;
+
+    const blades = attacker.getBladePositions();
+    for (let blade of blades) {
+        const dx = target.x - blade.x;
+        const dy = target.y - blade.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const hitRange = BALL_RADIUS + (blade.size || 10);
+
+        if (dist < hitRange) {
+            const damage = Number(blade.damage) || 15;
+            target.hp = Math.max(0, target.hp - damage);
+            createHitEffect(blade.x, blade.y);
+            attacker.bladeSpeed += 0.3;
+            attacker.bladeCooldown = 0.3;
+            break;
+        }
+    }
+}
+
+function checkScytheCollision() {
+    if (!player1 || !player2) return;
+
+    for (let ball of [player1, player2]) {
+        if (ball.type !== 'scythe') continue;
+
+        const target = ball === player1 ? player2 : player1;
+        const scythe = ball.getScythePosition();
+
+        if (!scythe) continue;
+
+        const dx = target.x - scythe.x;
+        const dy = target.y - scythe.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const hitRange = BALL_RADIUS + (scythe.size || 15);
+
+        if (dist < hitRange && ball.scytheCooldown <= 0) {
+            ball.scythe.damage += 1;
+            ball.bleedDamage += 1;
+            target.hp = Math.max(0, target.hp - ball.scythe.damage);
+            createHitEffect(scythe.x, scythe.y);
+
+            const targetId = ball === player1 ? 'player2' : 'player1';
+            ball.targetBleedTimers[targetId] = 5;
+            ball.scytheCooldown = 0.5;
+        }
+    }
+}
+
+function checkArrowCollision() {
+    if (!player1 || !player2) return;
+
+    for (let ball of [player1, player2]) {
+        if (ball.type !== 'archer') continue;
+
+        const target = ball === player1 ? player2 : player1;
+
+        for (let i = ball.arrows.length - 1; i >= 0; i--) {
+            const arrow = ball.arrows[i];
+            if (!arrow || !arrow.x || !arrow.y) {
+                ball.arrows.splice(i, 1);
+                continue;
+            }
+            const dx = target.x - arrow.x;
+            const dy = target.y - arrow.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < BALL_RADIUS + 15) {
+                const damage = Number(arrow.damage) || 10;
+                target.hp = Math.max(0, target.hp - damage);
+                createHitEffect(arrow.x, arrow.y);
+                ball.arrows.splice(i, 1);
+            }
+        }
+    }
+}
+
+function checkFireballCollision() {
+    if (!player1 || !player2) return;
+
+    for (let ball of [player1, player2]) {
+        if (ball.type !== 'mage') continue;
+
+        const target = ball === player1 ? player2 : player1;
+
+        for (let i = ball.fireballs.length - 1; i >= 0; i--) {
+            const fb = ball.fireballs[i];
+
+            if (!fb || !fb.x || !fb.y) {
+                ball.fireballs.splice(i, 1);
+                continue;
+            }
+            const dx = target.x - fb.x;
+            const dy = target.y - fb.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const fireballRadius = fb.size || 10;
+
+            if (dist < BALL_RADIUS + fireballRadius) {
+                const damage = Number(fb.damage) || 5;
+                target.hp = Math.max(0, target.hp - damage);
+                createHitEffect(fb.x, fb.y);
+                ball.fireballs.splice(i, 1);
+                ball.nextFireballCount += 1;
+            }
+        }
+    }
+}
+
+// 击中效果相关
+function createHitEffect(x, y) {
+    hitEffects.push({
+        x: x,
+        y: y,
+        radius: 5,
+        maxRadius: 30,
+        alpha: 1
+    });
+}
+
+function updateHitEffects(dt) {
+    for (let i = hitEffects.length - 1; i >= 0; i--) {
+        const effect = hitEffects[i];
+        effect.radius += 100 * dt;
+        effect.alpha -= 3 * dt;
+        if (effect.alpha <= 0) {
+            hitEffects.splice(i, 1);
+        }
+    }
+}
+
+function drawHitEffects() {
+    for (let effect of hitEffects) {
+        ctx.beginPath();
+        ctx.arc(effect.x, effect.y, effect.radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${effect.alpha})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.closePath();
+    }
+}
+
+// UI更新函数
+function updateUI() {
+    const p1Hp = (player1 && !isNaN(player1.hp)) ? Math.max(0, player1.hp) : MAX_HP;
+    const p2Hp = (player2 && !isNaN(player2.hp)) ? Math.max(0, player2.hp) : MAX_HP;
+    document.getElementById('p1-hp').textContent = `生命: ${p1Hp.toFixed(0)}`;
+    document.getElementById('p2-hp').textContent = `生命: ${p2Hp.toFixed(0)}`;
+
+    const p1Speed = (player1 && player1.type === 'archer') ? player1.speedMultiplier.toFixed(1) : '-';
+    const p2Speed = (player2 && player2.type === 'archer') ? player2.speedMultiplier.toFixed(1) : '-';
+    document.getElementById('p1-speed').textContent = `攻速: ${p1Speed}x`;
+    document.getElementById('p2-speed').textContent = `攻速: ${p2Speed}x`;
+}
+
+// 游戏结束检测
+function checkGameOver() {
+    if (!player1 || !player2) return false;
+    const p1Dead = isNaN(player1.hp) || player1.hp <= 0;
+    const p2Dead = isNaN(player2.hp) || player2.hp <= 0;
+    if (p1Dead) {
+        endGame(false);
+        return true;
+    }
+    if (p2Dead) {
+        endGame(true);
+        return true;
+    }
+    return false;
+}
+
+function endGame(player1Wins) {
+    gameState = 'result';
+    document.getElementById('game-screen').style.display = 'none';
+    const resultScreen = document.getElementById('result-screen');
+    resultScreen.style.display = 'block';
+    resultScreen.className = player1Wins ? 'p1-wins' : 'p2-wins';
+    const winnerType = player1Wins ? player1Type : player2Type;
+    const winnerName = getBallTypeName(winnerType);
+    document.getElementById('result-text').textContent = `${winnerName}获胜!`;
+}
+
+// 游戏主循环
+function gameLoop(currentTime) {
+    if (gameState !== 'playing') {
+        requestAnimationFrame(gameLoop);
+        return;
+    }
+
+    const dt = Math.min((currentTime - lastTime) / 1000, 0.1);
+    lastTime = currentTime;
+    gameTime += dt;
+
+    // 更新场地边界
+    const shrinkFactor = 1 - Math.log(1 + gameTime * 0.04) * (1 - MIN_BOUNDS_RATIO) / Math.log(1 + 45 * 0.04);
+    const clampedFactor = Math.max(MIN_BOUNDS_RATIO, shrinkFactor);
+    const newWidth = canvas.width * clampedFactor;
+    const newHeight = canvas.height * clampedFactor;
+    const offsetX = (canvas.width - newWidth) / 2;
+    const offsetY = (canvas.height - newHeight) / 2;
+    currentBounds = { x: offsetX, y: offsetY, width: newWidth, height: newHeight };
+
+    // 清空画布
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 绘制危险区域
+    ctx.fillStyle = 'rgba(255, 0, 0, 0.2)';
+    ctx.fillRect(0, 0, canvas.width, currentBounds.y);
+    ctx.fillRect(0, currentBounds.y + currentBounds.height, canvas.width, canvas.height - currentBounds.y - currentBounds.height);
+    ctx.fillRect(0, currentBounds.y, currentBounds.x, currentBounds.height);
+    ctx.fillRect(currentBounds.x + currentBounds.width, currentBounds.y, canvas.width - currentBounds.x - currentBounds.width, currentBounds.height);
+
+    // 绘制墙壁边界
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(currentBounds.x, currentBounds.y, currentBounds.width, WALL_THICKNESS);
+    ctx.fillRect(currentBounds.x, currentBounds.y + currentBounds.height - WALL_THICKNESS, currentBounds.width, WALL_THICKNESS);
+    ctx.fillRect(currentBounds.x, currentBounds.y, WALL_THICKNESS, currentBounds.height);
+    ctx.fillRect(currentBounds.x + currentBounds.width - WALL_THICKNESS, currentBounds.y, WALL_THICKNESS, currentBounds.height);
+
+    // 更新游戏状态
+    player1.update(dt);
+    player2.update(dt);
+    checkBallCollision();
+    checkBladeCollision();
+    checkScytheCollision();
+    checkArrowCollision();
+    checkFireballCollision();
+    updateHitEffects(dt);
+    updateUI();
+
+    // 检测游戏结束
+    if (!checkGameOver()) {
+        player1.draw();
+        player2.draw();
+        drawHitEffects();
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+
+// 游戏控制函数
+function selectPlayer1Ball(type) {
+    player1Type = type;
+    document.getElementById('selection-hint').textContent = '玩家2：选择你的球类型';
+    highlightSelected('player1-cards', type);
+}
+
+function selectPlayer2Ball(type) {
+    if (player1Type === null) return;
+    player2Type = type;
+    highlightSelected('player2-cards', type);
+    if (player1Type && player2Type) {
+        setTimeout(() => {
+            startGame();
+        }, 500);
+    }
+}
+
+function highlightSelected(containerId, type) {
+    const container = document.getElementById(containerId);
+    const cards = container.querySelectorAll('.ball-card');
+    cards.forEach(card => {
+        card.classList.remove('selected');
+        if (card.classList.contains(type)) {
+            card.classList.add('selected');
+        }
+    });
+}
+
+function getBallTypeName(type) {
+    switch(type) {
+        case 'sword': return '刀球';
+        case 'archer': return '弓箭手球';
+        case 'mage': return '魔法球';
+        case 'scythe': return '镰刀球';
+        default: return '未知';
+    }
+}
+
+function startGame() {
+    if (!player1Type || !player2Type) {
+        console.error('错误：未选择双方球类型', player1Type, player2Type);
+        return;
+    }
+
+    document.getElementById('selection-screen').style.display = 'none';
+    document.getElementById('result-screen').style.display = 'none';
+    document.getElementById('game-screen').style.display = 'block';
+
+    currentBounds = { ...INITIAL_BOUNDS };
+
+    player1 = new Ball(canvas.width / 2 - 80, canvas.height / 2, player1Type, '#4361ee', true);
+    player2 = new Ball(canvas.width / 2 + 80, canvas.height / 2, player2Type, '#f72585', false);
+
+    player1.initVelocity();
+    player2.initVelocity();
+
+    hitEffects = [];
+    gameState = 'playing';
+    lastTime = performance.now();
+}
+
+function restartGame() {
+    document.getElementById('selection-screen').style.display = 'block';
+    document.getElementById('result-screen').style.display = 'none';
+    document.getElementById('game-screen').style.display = 'none';
+    document.getElementById('selection-hint').textContent = '玩家1：选择你的球类型';
+    document.querySelectorAll('.ball-card').forEach(card => card.classList.remove('selected'));
+    gameState = 'selection';
+    gameTime = 0;
+    currentBounds = { ...INITIAL_BOUNDS };
+    player1 = null;
+    player2 = null;
+    player1Type = null;
+    player2Type = null;
+}
+
+// 启动游戏循环
+window.addEventListener('load', () => {
+    requestAnimationFrame(gameLoop);
+});
