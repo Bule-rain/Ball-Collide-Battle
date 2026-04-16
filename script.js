@@ -214,7 +214,7 @@ class Ball {
                         }
                     }
                 }
-                this.bleedCooldown = 1;
+                this.bleedCooldown = this.bleedInterval;
             }
         }
     }
@@ -321,16 +321,75 @@ class Ball {
                 ctx.translate(scythe.x, scythe.y);
                 ctx.rotate(scythe.angle + Math.PI / 2);
 
+                // 死亡光芒效果
+                const glowGradient = ctx.createRadialGradient(0, 0, 0, 0, -scythe.size * 0.3, scythe.size * 1.5);
+                glowGradient.addColorStop(0, 'rgba(75, 0, 130, 0.4)');
+                glowGradient.addColorStop(0.5, 'rgba(138, 43, 226, 0.2)');
+                glowGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
                 ctx.beginPath();
-                ctx.moveTo(0, -scythe.size);
-                ctx.quadraticCurveTo(scythe.size * 0.8, 0, 0, scythe.size * 0.3);
-                ctx.lineTo(-3, scythe.size * 0.3);
-                ctx.quadraticCurveTo(-scythe.size * 0.5, 0, -3, -scythe.size * 0.8);
-                ctx.closePath();
-                ctx.fillStyle = '#9b59b6';
+                ctx.arc(-scythe.size * 0.2, 0, scythe.size * 1.5, 0, Math.PI * 2);
+                ctx.fillStyle = glowGradient;
                 ctx.fill();
-                ctx.strokeStyle = '#e8daef';
+
+                // 镰刀柄
+                ctx.beginPath();
+                ctx.moveTo(-scythe.size * 0.3, scythe.size * 0.8);
+                ctx.lineTo(-scythe.size * 0.3, -scythe.size * 0.5);
+                ctx.strokeStyle = '#4a4a4a';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+                ctx.strokeStyle = '#6b6b6b';
                 ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // 死神镰刀大刀刃
+                ctx.beginPath();
+                ctx.moveTo(-scythe.size * 0.3, -scythe.size * 0.5);
+                ctx.quadraticCurveTo(
+                    scythe.size * 1.2, -scythe.size * 0.8,
+                    scythe.size * 1.5, scythe.size * 0.3
+                );
+                ctx.quadraticCurveTo(
+                    scythe.size * 0.8, scythe.size * 0.1,
+                    scythe.size * 0.3, scythe.size * 0.5
+                );
+                ctx.quadraticCurveTo(
+                    scythe.size * 0.1, scythe.size * 0.3,
+                    -scythe.size * 0.3, -scythe.size * 0.2
+                );
+                ctx.closePath();
+
+                const bladeGradient = ctx.createLinearGradient(-scythe.size * 0.3, 0, scythe.size * 1.5, 0);
+                bladeGradient.addColorStop(0, '#2c2c54');
+                bladeGradient.addColorStop(0.3, '#4a4a8a');
+                bladeGradient.addColorStop(0.6, '#6a5acd');
+                bladeGradient.addColorStop(1, '#9370db');
+                ctx.fillStyle = bladeGradient;
+                ctx.fill();
+                ctx.strokeStyle = '#e8e8ff';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // 刀刃上的锯齿
+                ctx.beginPath();
+                for (let i = 0; i < 5; i++) {
+                    const t = i / 5;
+                    const x = scythe.size * 0.3 + t * scythe.size * 1.0;
+                    const y = scythe.size * 0.5 - t * scythe.size * 0.4;
+                    ctx.moveTo(x, y);
+                    ctx.lineTo(x + 5, y - 8);
+                }
+                ctx.strokeStyle = '#c0c0ff';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // 握柄装饰
+                ctx.beginPath();
+                ctx.arc(-scythe.size * 0.3, scythe.size * 0.7, 5, 0, Math.PI * 2);
+                ctx.fillStyle = '#ffd700';
+                ctx.fill();
+                ctx.strokeStyle = '#b8860b';
+                ctx.lineWidth = 1;
                 ctx.stroke();
 
                 ctx.restore();
