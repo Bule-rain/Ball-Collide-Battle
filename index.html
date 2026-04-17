@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>小球大作战</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Selection Screen -->
+    <div id="selection-screen">
+        <h1>小球大作战</h1>
+        <p id="selection-hint">玩家1：选择你的球类型</p>
+        <div class="selection-panels">
+            <div class="selection-panel">
+                <h3>玩家1 (蓝色)</h3>
+                <div class="ball-cards">
+                    <div class="ball-card sword" onclick="selectPlayer1Ball('sword')">
+                        <div class="ball-icon">⚔️</div>
+                        <h2>刀球</h2>
+                    </div>
+                    <div class="ball-card archer" onclick="selectPlayer1Ball('archer')">
+                        <div class="ball-icon">🏹</div>
+                        <h2>弓箭手球</h2>
+                    </div>
+                    <div class="ball-card mage" onclick="selectPlayer1Ball('mage')">
+                        <div class="ball-icon">🔥</div>
+                        <h2>魔法球</h2>
+                    </div>
+                    <div class="ball-card scythe" onclick="selectPlayer1Ball('scythe')">
+                        <div class="ball-icon">🔪</div>
+                        <h2>镰刀球</h2>
+                    </div>
+                </div>
+            </div>
+            <div class="selection-panel">
+                <h3>玩家2 (红色)</h3>
+                <div class="ball-cards" id="player2-cards">
+                    <div class="ball-card sword" onclick="selectPlayer2Ball('sword')">
+                        <div class="ball-icon">⚔️</div>
+                        <h2>刀球</h2>
+                    </div>
+                    <div class="ball-card archer" onclick="selectPlayer2Ball('archer')">
+                        <div class="ball-icon">🏹</div>
+                        <h2>弓箭手球</h2>
+                    </div>
+                    <div class="ball-card mage" onclick="selectPlayer2Ball('mage')">
+                        <div class="ball-icon">🔥</div>
+                        <h2>魔法球</h2>
+                    </div>
+                    <div class="ball-card scythe" onclick="selectPlayer2Ball('scythe')">
+                        <div class="ball-icon">🔪</div>
+                        <h2>镰刀球</h2>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Screen -->
+    <div id="game-screen">
+        <canvas id="game-canvas" width="500" height="500"></canvas>
+        <div id="game-info">
+            <div class="player-info p1">
+                <div id="p1-hp">生命: 100</div>
+                <div id="p1-speed">攻速: 1.0x</div>
+            </div>
+            <div class="player-info p2">
+                <div id="p2-hp">生命: 100</div>
+                <div id="p2-speed">攻速: 1.0x</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Result Screen -->
+    <div id="result-screen">
+        <h1 id="result-text">胜利!</h1>
+        <button id="restart-btn" onclick="restartGame()">再来一局</button>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>

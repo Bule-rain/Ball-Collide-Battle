@@ -302,16 +302,104 @@ class Ball {
                 ctx.translate(blade.x, blade.y);
                 ctx.rotate(blade.angle + Math.PI / 2);
 
+                // 剑身光芒
+                const glowGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, blade.size * 1.3);
+                glowGradient.addColorStop(0, 'rgba(255, 215, 0, 0.3)');
+                glowGradient.addColorStop(0.5, 'rgba(255, 180, 0, 0.1)');
+                glowGradient.addColorStop(1, 'rgba(255, 150, 0, 0)');
+                ctx.beginPath();
+                ctx.arc(0, 0, blade.size * 1.3, 0, Math.PI * 2);
+                ctx.fillStyle = glowGradient;
+                ctx.fill();
+
+                // 剑身（勇者圣剑）
+                const bladeGradient = ctx.createLinearGradient(-3, 0, 3, 0);
+                bladeGradient.addColorStop(0, '#e8e8e8');
+                bladeGradient.addColorStop(0.3, '#ffffff');
+                bladeGradient.addColorStop(0.5, '#f5f5f5');
+                bladeGradient.addColorStop(0.7, '#d0d0d0');
+                bladeGradient.addColorStop(1, '#b0b0b0');
+
                 ctx.beginPath();
                 ctx.moveTo(0, -blade.size);
-                ctx.lineTo(5, blade.size / 2);
-                ctx.lineTo(-5, blade.size / 2);
+                ctx.lineTo(4, -blade.size * 0.6);
+                ctx.lineTo(3, blade.size * 0.1);
+                ctx.lineTo(0, blade.size * 0.2);
+                ctx.lineTo(-3, blade.size * 0.1);
+                ctx.lineTo(-4, -blade.size * 0.6);
                 ctx.closePath();
-                ctx.fillStyle = '#ff6b6b';
+                ctx.fillStyle = bladeGradient;
                 ctx.fill();
-                ctx.strokeStyle = '#fff';
+                ctx.strokeStyle = '#c0c0c0';
                 ctx.lineWidth = 1;
                 ctx.stroke();
+
+                // 剑身血槽
+                ctx.beginPath();
+                ctx.moveTo(0, -blade.size * 0.5);
+                ctx.lineTo(0, blade.size * 0.15);
+                ctx.strokeStyle = '#888888';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // 剑格（护手）
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 10, 4, 0, 0, Math.PI * 2);
+                const guardGradient = ctx.createLinearGradient(-10, 0, 10, 0);
+                guardGradient.addColorStop(0, '#ffd700');
+                guardGradient.addColorStop(0.5, '#ffec8b');
+                guardGradient.addColorStop(1, '#daa520');
+                ctx.fillStyle = guardGradient;
+                ctx.fill();
+                ctx.strokeStyle = '#b8860b';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // 剑格装饰点
+                ctx.beginPath();
+                ctx.arc(-5, 0, 2, 0, Math.PI * 2);
+                ctx.arc(5, 0, 2, 0, Math.PI * 2);
+                ctx.fillStyle = '#ff4444';
+                ctx.fill();
+
+                // 剑柄
+                ctx.beginPath();
+                ctx.moveTo(-3, 0);
+                ctx.lineTo(-3, blade.size * 0.35);
+                ctx.lineTo(0, blade.size * 0.4);
+                ctx.lineTo(3, blade.size * 0.35);
+                ctx.lineTo(3, 0);
+                ctx.closePath();
+                const handleGradient = ctx.createLinearGradient(-3, 0, 3, 0);
+                handleGradient.addColorStop(0, '#4a3728');
+                handleGradient.addColorStop(0.5, '#6b4423');
+                handleGradient.addColorStop(1, '#3d2817');
+                ctx.fillStyle = handleGradient;
+                ctx.fill();
+                ctx.strokeStyle = '#2d1810';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                // 剑柄缠绕
+                ctx.beginPath();
+                for (let i = 0; i < 4; i++) {
+                    const y = 5 + i * 6;
+                    ctx.moveTo(-2.5, y);
+                    ctx.lineTo(2.5, y);
+                }
+                ctx.strokeStyle = '#8b7355';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // 剑柄末端圆头
+                ctx.beginPath();
+                ctx.arc(0, blade.size * 0.4, 4, 0, Math.PI * 2);
+                ctx.fillStyle = '#ffd700';
+                ctx.fill();
+                ctx.strokeStyle = '#b8860b';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
                 ctx.restore();
             }
         } else if (this.type === 'scythe') {
@@ -457,16 +545,87 @@ class Ball {
                 const angle = Math.atan2(arrow.vy, arrow.vx);
                 ctx.rotate(angle);
 
+                // 箭矢光芒
+                const glowGradient = ctx.createRadialGradient(12, 0, 0, 12, 0, 20);
+                glowGradient.addColorStop(0, 'rgba(78, 205, 196, 0.4)');
+                glowGradient.addColorStop(1, 'rgba(78, 205, 196, 0)');
                 ctx.beginPath();
-                ctx.moveTo(15, 0);
-                ctx.lineTo(-10, 5);
-                ctx.lineTo(-10, -5);
+                ctx.arc(12, 0, 20, 0, Math.PI * 2);
+                ctx.fillStyle = glowGradient;
+                ctx.fill();
+
+                // 箭头
+                ctx.beginPath();
+                ctx.moveTo(18, 0);
+                ctx.lineTo(8, 4);
+                ctx.lineTo(10, 0);
+                ctx.lineTo(8, -4);
+                ctx.closePath();
+                const arrowHeadGradient = ctx.createLinearGradient(8, 0, 18, 0);
+                arrowHeadGradient.addColorStop(0, '#c0c0c0');
+                arrowHeadGradient.addColorStop(0.5, '#ffffff');
+                arrowHeadGradient.addColorStop(1, '#a0a0a0');
+                ctx.fillStyle = arrowHeadGradient;
+                ctx.fill();
+                ctx.strokeStyle = '#707070';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                // 箭杆
+                ctx.beginPath();
+                ctx.moveTo(8, 2);
+                ctx.lineTo(-15, 2);
+                ctx.lineTo(-15, -2);
+                ctx.lineTo(8, -2);
+                ctx.closePath();
+                const shaftGradient = ctx.createLinearGradient(0, -2, 0, 2);
+                shaftGradient.addColorStop(0, '#deb887');
+                shaftGradient.addColorStop(0.5, '#f5deb3');
+                shaftGradient.addColorStop(1, '#d2b48c');
+                ctx.fillStyle = shaftGradient;
+                ctx.fill();
+                ctx.strokeStyle = '#8b7355';
+                ctx.lineWidth = 0.5;
+                ctx.stroke();
+
+                // 箭羽（左边）
+                ctx.beginPath();
+                ctx.moveTo(-10, 2);
+                ctx.lineTo(-15, 6);
+                ctx.lineTo(-18, 2);
+                ctx.lineTo(-15, -2);
+                ctx.lineTo(-10, -2);
                 ctx.closePath();
                 ctx.fillStyle = '#4ecdc4';
                 ctx.fill();
-                ctx.strokeStyle = '#fff';
-                ctx.lineWidth = 1;
+                ctx.strokeStyle = '#2e8b82';
+                ctx.lineWidth = 0.5;
                 ctx.stroke();
+
+                // 箭羽（右边）
+                ctx.beginPath();
+                ctx.moveTo(-10, -2);
+                ctx.lineTo(-15, -6);
+                ctx.lineTo(-18, -2);
+                ctx.closePath();
+                ctx.fillStyle = '#4ecdc4';
+                ctx.fill();
+                ctx.strokeStyle = '#2e8b82';
+                ctx.lineWidth = 0.5;
+                ctx.stroke();
+
+                // 箭尾装饰
+                ctx.beginPath();
+                ctx.moveTo(-15, 0);
+                ctx.lineTo(-20, 3);
+                ctx.lineTo(-20, -3);
+                ctx.closePath();
+                ctx.fillStyle = '#ff6b6b';
+                ctx.fill();
+                ctx.strokeStyle = '#cc5555';
+                ctx.lineWidth = 0.5;
+                ctx.stroke();
+
                 ctx.restore();
             }
         }
