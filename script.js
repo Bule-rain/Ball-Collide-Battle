@@ -59,6 +59,14 @@ let hitEffects = [];
 
 let selectedBallTypes = []; // 混战模式已选择的球类型
 
+// 加速区域相关
+const BOOST_INTERVAL = 8; // 每8秒生成一个加速区
+const BOOST_RADIUS = 40;   // 加速区半径（小一点）
+const BOOST_DURATION = 10;  // 加速区存在时间（秒）
+const MAX_BOOST_MULTIPLIER = 2; // 速度最大加成倍数
+let boostZone = null;      // 当前加速区 { x, y, appearTime }
+let lastBoostTime = 0;     // 上次生成加速区的时间
+
 // 小球类定义
 class Ball {
     constructor(x, y, type, color, isPlayer1) {
@@ -72,6 +80,8 @@ class Ball {
         this.vx = 0;
         this.vy = 0;
         this.speedMultiplier = 1;
+        this.boostMultiplier = 1; // 加速区加成
+        this.totalDamage = 0; // 累计伤害
 
         // 根据游戏模式设置伤害值
         const isBattleRoyale = gameMode === 'battle-royale';
@@ -146,8 +156,10 @@ class Ball {
             ? 1
             : 1 + Math.log(1 + gameTime * 0.15) * (MAX_SPEED_MULTIPLIER - 1) / Math.log(1 + 20 * 0.15);
 
-        this.x += this.vx * speedMult * dt;
-        this.y += this.vy * speedMult * dt;
+        // 最终速度 = 基础速度 * 时间加成 * 加速区加成
+        const finalSpeedMult = speedMult * this.boostMultiplier;
+        this.x += this.vx * finalSpeedMult * dt;
+        this.y += this.vy * finalSpeedMult * dt;
 
         // 墙壁碰撞检测
         const leftBound = currentBounds.x + WALL_THICKNESS;
@@ -263,7 +275,9 @@ class Ball {
                 for (let targetId in this.targetBleedTimers) {
                     const target = targetId === 'player1' ? player1 : player2;
                     if (target && this.targetBleedTimers[targetId] > 0) {
-                        target.hp = Math.max(0, target.hp - this.bleedDamage);
+                        const damage = this.bleedDamage;
+                        target.hp = Math.max(0, target.hp - damage);
+                        this.totalDamage += damage; // 累计伤害（流血）
                         createHitEffect(target.x, target.y);
                         this.targetBleedTimers[targetId] -= 1;
                         if (this.targetBleedTimers[targetId] <= 0) {
@@ -838,6 +852,7 @@ function checkArrowCollision() {
             if (dist < BALL_RADIUS + 15) {
                 const damage = Number(arrow.damage) || 10;
                 target.hp = Math.max(0, target.hp - damage);
+                ball.totalDamage += damage; // 累计伤害（箭命中）
                 createHitEffect(arrow.x, arrow.y);
                 ball.arrows.splice(i, 1);
             }
@@ -868,6 +883,7 @@ function checkFireballCollision() {
             if (dist < BALL_RADIUS + fireballRadius) {
                 const damage = Number(fb.damage) || 5;
                 target.hp = Math.max(0, target.hp - damage);
+                ball.totalDamage += damage; // 累计伤害（火球命中）
                 createHitEffect(fb.x, fb.y);
                 ball.fireballs.splice(i, 1);
                 ball.nextFireballCount += 1;
@@ -934,11 +950,13 @@ function updateUI() {
             }
 
             const borderColor = p.color;
+            const totalDmg = p.totalDamage ? p.totalDamage.toFixed(0) : '0';
             html += `
                 <div class="player-info" style="border-color: ${borderColor}">
                     <div class="player-name" style="color: ${borderColor}">${typeName}${ownerLabel}</div>
                     <div class="player-hp">生命: ${hp}</div>
                     <div class="player-stat">${statLabel}</div>
+                    <div class="player-damage">伤害: ${totalDmg}</div>
                 </div>
             `;
         }
@@ -947,6 +965,8 @@ function updateUI() {
         // 1v1模式
         const p1Hp = (player1 && !isNaN(player1.hp)) ? Math.max(0, player1.hp) : MAX_HP;
         const p2Hp = (player2 && !isNaN(player2.hp)) ? Math.max(0, player2.hp) : MAX_HP;
+        const p1Dmg = player1 ? (player1.totalDamage ? player1.totalDamage.toFixed(0) : '0') : '0';
+        const p2Dmg = player2 ? (player2.totalDamage ? player2.totalDamage.toFixed(0) : '0') : '0';
 
         const p1Stat = player1 ? getPlayerStat(player1) : '';
         const p2Stat = player2 ? getPlayerStat(player2) : '';
@@ -956,11 +976,13 @@ function updateUI() {
                 <div class="player-name">${getBallTypeName(player1Type)} (你)</div>
                 <div class="player-hp">生命: ${p1Hp.toFixed(0)}</div>
                 <div class="player-stat">${p1Stat}</div>
+                <div class="player-damage">伤害: ${p1Dmg}</div>
             </div>
             <div class="player-info p2">
                 <div class="player-name">${getBallTypeName(player2Type)}</div>
                 <div class="player-hp">生命: ${p2Hp.toFixed(0)}</div>
                 <div class="player-stat">${p2Stat}</div>
+                <div class="player-damage">伤害: ${p2Dmg}</div>
             </div>
         `;
     }
@@ -1092,7 +1114,9 @@ function checkBattleRoyaleCollisions() {
                 }
 
                 if (hitThisFrame) {
-                    target.hp = Math.max(0, target.hp - attacker.blades[0].damage);
+                    const damage = attacker.blades[0].damage;
+                    target.hp = Math.max(0, target.hp - damage);
+                    attacker.totalDamage += damage; // 累计伤害
                     createHitEffect(target.x, target.y);
                     attacker.bladeSpeed += 0.3;
                     attacker.bladeLastHitTime = gameTime;
@@ -1117,7 +1141,9 @@ function checkBattleRoyaleCollisions() {
                 if (dist < hitRange) {
                     attacker.scythe.damage += 1;
                     attacker.bleedDamage += 1;
-                    target.hp = Math.max(0, target.hp - attacker.scythe.damage);
+                    const damage = attacker.scythe.damage;
+                    target.hp = Math.max(0, target.hp - damage);
+                    attacker.totalDamage += damage; // 累计伤害（碰撞）
                     createHitEffect(scythe.x, scythe.y);
 
                     const targetId = target.isPlayer1 ? 'player2' : 'player1';
@@ -1152,7 +1178,9 @@ function checkBattleRoyaleProjectileCollisions() {
                     const dist = Math.sqrt(dx * dx + dy * dy);
 
                     if (dist < BALL_RADIUS + 15) {
-                        target.hp = Math.max(0, target.hp - arrow.damage);
+                        const damage = arrow.damage || 1;
+                        target.hp = Math.max(0, target.hp - damage);
+                        ball.totalDamage += damage; // 累计伤害（箭命中）
                         createHitEffect(arrow.x, arrow.y);
                         ball.arrows.splice(k, 1);
                     }
@@ -1176,7 +1204,9 @@ function checkBattleRoyaleProjectileCollisions() {
                     const fireballRadius = fb.size || 10;
 
                     if (dist < BALL_RADIUS + fireballRadius) {
-                        target.hp = Math.max(0, target.hp - fb.damage);
+                        const damage = fb.damage || 1;
+                        target.hp = Math.max(0, target.hp - damage);
+                        ball.totalDamage += damage; // 累计伤害（火球命中）
                         createHitEffect(fb.x, fb.y);
                         ball.fireballs.splice(k, 1);
                         // 混战模式：每轮攻击命中只+1，而不是每颗火球+1
@@ -1201,7 +1231,9 @@ function checkBattleRoyaleProjectileCollisions() {
                 if (ball === target) continue;
                 const targetId = target.isPlayer1 ? 'player2' : 'player1';
                 if (ball.targetBleedTimers[targetId] > 0) {
-                    target.hp = Math.max(0, target.hp - ball.bleedDamage);
+                    const damage = ball.bleedDamage;
+                    target.hp = Math.max(0, target.hp - damage);
+                    ball.totalDamage += damage; // 累计伤害（流血）
                     createHitEffect(target.x, target.y);
                     ball.targetBleedTimers[targetId] -= 1;
                     if (ball.targetBleedTimers[targetId] <= 0) {
@@ -1284,6 +1316,92 @@ function drawObstacles() {
         ctx.fillStyle = 'rgba(255,255,255,0.5)';
         ctx.fill();
     }
+}
+
+// 更新加速区
+function updateBoostZone(dt) {
+    // 每8秒生成一个新加速区
+    if (!boostZone && gameTime - lastBoostTime >= BOOST_INTERVAL) {
+        // 在场地内随机位置生成（避开边缘和障碍物）
+        let x, y, valid;
+        do {
+            x = BOOST_RADIUS + Math.random() * (BATTLE_ROYALE_CANVAS_SIZE - BOOST_RADIUS * 2);
+            y = BOOST_RADIUS + Math.random() * (BATTLE_ROYALE_CANVAS_SIZE - BOOST_RADIUS * 2);
+            valid = true;
+            // 检测是否与障碍物重叠
+            for (let obs of OBSTACLES) {
+                if (x > obs.x - BOOST_RADIUS && x < obs.x + obs.width + BOOST_RADIUS &&
+                    y > obs.y - BOOST_RADIUS && y < obs.y + obs.height + BOOST_RADIUS) {
+                    valid = false;
+                    break;
+                }
+            }
+        } while (!valid);
+
+        boostZone = { x, y, appearTime: gameTime };
+        lastBoostTime = gameTime;
+    }
+
+    // 检测加速区是否过期
+    if (boostZone && gameTime - boostZone.appearTime >= BOOST_DURATION) {
+        boostZone = null;
+    }
+
+    // 检测玩家是否进入加速区（只有第一个进入的球能获取）
+    if (boostZone) {
+        for (let p of players) {
+            if (p.hp <= 0) continue;
+            const dx = p.x - boostZone.x;
+            const dy = p.y - boostZone.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist < BALL_RADIUS + BOOST_RADIUS) {
+                // 获取加速效果，速度变为2倍（最大上限）
+                p.boostMultiplier = MAX_BOOST_MULTIPLIER;
+                // 回复20点血量
+                p.hp = Math.min(p.hp + 20, p.maxHp);
+                // 加速区消失
+                boostZone = null;
+                break;
+            }
+        }
+    }
+}
+
+// 绘制加速区
+function drawBoostZone() {
+    if (!boostZone) return;
+
+    const elapsed = gameTime - boostZone.appearTime;
+    const remaining = BOOST_DURATION - elapsed;
+
+    // 渐变效果：随时间闪烁提示即将消失
+    const alpha = remaining < 3 ? 0.3 + 0.4 * Math.sin(elapsed * 10) : 0.5;
+
+    // 绘制加速区光圈
+    const gradient = ctx.createRadialGradient(
+        boostZone.x, boostZone.y, 0,
+        boostZone.x, boostZone.y, BOOST_RADIUS
+    );
+    gradient.addColorStop(0, `rgba(0, 255, 255, ${alpha})`);
+    gradient.addColorStop(0.7, `rgba(0, 255, 255, ${alpha * 0.5})`);
+    gradient.addColorStop(1, `rgba(0, 255, 255, 0)`);
+
+    ctx.beginPath();
+    ctx.arc(boostZone.x, boostZone.y, BOOST_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+
+    // 边框
+    ctx.strokeStyle = `rgba(0, 255, 255, ${alpha + 0.2})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 绘制闪电图标表示加速
+    ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.font = 'bold 16px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⚡', boostZone.x, boostZone.y);
 }
 
 // 障碍物碰撞检测 - 弹性碰撞，无速度衰减
@@ -1403,12 +1521,16 @@ function gameLoop(currentTime) {
     // 绘制混战模式障碍物
     if (gameMode === 'battle-royale') {
         drawObstacles();
+        drawBoostZone();
     }
 
     // 更新游戏状态
     if (gameMode === 'battle-royale') {
         // 混战模式：过滤掉死亡的玩家
         players = players.filter(p => p.hp > 0);
+
+        // 加速区生成逻辑
+        updateBoostZone(dt);
 
         // 混战模式：更新所有存活玩家
         for (let p of players) {
@@ -1594,6 +1716,8 @@ function startBattleRoyaleGame() {
     }
 
     hitEffects = [];
+    boostZone = null;
+    lastBoostTime = 0;
     gameState = 'playing';
     lastTime = performance.now();
 }
@@ -1616,6 +1740,8 @@ function restartGame() {
     players = [];
     player1Type = null;
     player2Type = null;
+    boostZone = null;
+    lastBoostTime = 0;
 }
 
 // 启动游戏循环

@@ -263,9 +263,15 @@ body {
 }
 
 .player-info .player-hp,
-.player-info .player-stat {
+.player-info .player-stat,
+.player-info .player-damage {
     font-size: 13px;
     color: #ccc;
+}
+
+.player-info .player-damage {
+    color: #ff6b6b;
+    font-weight: bold;
 }
 
 /* Result Screen */
