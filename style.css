@@ -16,6 +16,69 @@ body {
     overflow: hidden;
 }
 
+/* Mode Selection Screen */
+#mode-screen {
+    text-align: center;
+}
+
+#mode-screen h1 {
+    font-size: 56px;
+    margin-bottom: 20px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+#mode-screen > p {
+    color: #888;
+    margin-bottom: 50px;
+    font-size: 20px;
+}
+
+.mode-buttons {
+    display: flex;
+    gap: 40px;
+    justify-content: center;
+}
+
+.mode-btn {
+    width: 260px;
+    padding: 40px 30px;
+    background: linear-gradient(145deg, #1a1a2e, #16213e);
+    border: 2px solid transparent;
+    border-radius: 20px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    color: #fff;
+    text-align: center;
+}
+
+.mode-btn:hover {
+    transform: translateY(-10px);
+    border-color: #667eea;
+    box-shadow: 0 20px 40px rgba(102, 126, 234, 0.3);
+}
+
+.mode-btn .mode-icon {
+    font-size: 50px;
+    display: block;
+    margin-bottom: 15px;
+}
+
+.mode-btn .mode-name {
+    font-size: 26px;
+    font-weight: bold;
+    display: block;
+    margin-bottom: 10px;
+}
+
+.mode-btn .mode-desc {
+    font-size: 14px;
+    color: #888;
+    display: block;
+}
+
 /* Selection Screen */
 #selection-screen {
     text-align: center;
@@ -173,14 +236,17 @@ body {
 #game-info {
     margin-top: 20px;
     display: flex;
-    justify-content: space-around;
-    font-size: 16px;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 15px;
+    font-size: 14px;
 }
 
 .player-info {
-    padding: 15px 30px;
+    padding: 10px 20px;
     background: #1a1a2e;
     border-radius: 10px;
+    min-width: 140px;
 }
 
 .player-info.p1 {
@@ -189,6 +255,17 @@ body {
 
 .player-info.p2 {
     border: 2px solid #f72585;
+}
+
+.player-info .player-name {
+    font-weight: bold;
+    margin-bottom: 5px;
+}
+
+.player-info .player-hp,
+.player-info .player-stat {
+    font-size: 13px;
+    color: #ccc;
 }
 
 /* Result Screen */
