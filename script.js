@@ -9,8 +9,9 @@ const SWORD_HP = 600;
 const ARCHER_HP = 450;
 const MAGE_HP = 450;
 const SCYTHE_HP = 525;
+const ICE_HP = 450;
 const MAX_SPEED_MULTIPLIER = 2.5;
-const MAX_HP = Math.max(SWORD_HP, ARCHER_HP, MAGE_HP, SCYTHE_HP);
+const MAX_HP = Math.max(SWORD_HP, ARCHER_HP, MAGE_HP, SCYTHE_HP, ICE_HP);
 
 // 伤害设置（混战模式单独配置）
 const SWORD_DAMAGE_1V1 = 15;
@@ -19,6 +20,8 @@ const ARCHER_DAMAGE_1V1 = 10;
 const ARCHER_DAMAGE_BATTLE = 1;
 const MAGE_DAMAGE_1V1 = 5;
 const MAGE_DAMAGE_BATTLE = 1;
+const ICE_DAMAGE_1V1 = 20;
+const ICE_DAMAGE_BATTLE = 2;
 
 // 场地缩小相关
 const INITIAL_BOUNDS = { x: 0, y: 0, width: 500, height: 500 };
@@ -51,6 +54,7 @@ let player1Type = null;
 let player2Type = null;
 let lastTime = 0;
 let gameTime = 0;
+let ballIdCounter = 0; // 全局唯一ID计数器
 
 let player1 = null;
 let player2 = null;
@@ -58,12 +62,14 @@ let players = []; // 混战模式用
 let hitEffects = [];
 
 let selectedBallTypes = []; // 混战模式已选择的球类型
+let battleRoyaleDamageSnapshot = []; // 混战模式伤害统计快照
 
 // 加速区域相关
 const BOOST_INTERVAL = 8; // 每8秒生成一个加速区
 const BOOST_RADIUS = 40;   // 加速区半径（小一点）
 const BOOST_DURATION = 10;  // 加速区存在时间（秒）
-const MAX_BOOST_MULTIPLIER = 2; // 速度最大加成倍数
+const BOOST_SPEED_ADD = 200; // 加速区额外速度增加值
+const MAX_SPEED_CAP = 400;   // 最大速度上限
 let boostZone = null;      // 当前加速区 { x, y, appearTime }
 let lastBoostTime = 0;     // 上次生成加速区的时间
 
@@ -75,16 +81,22 @@ class Ball {
         this.type = type;
         this.color = color;
         this.isPlayer1 = isPlayer1;
-        this.hp = type === 'sword' ? SWORD_HP : (type === 'archer' ? ARCHER_HP : (type === 'mage' ? MAGE_HP : SCYTHE_HP));
+        this.ballId = ballIdCounter++; // 分配唯一ID
+
+        // 根据游戏模式设置伤害值
+        const isBattleRoyale = gameMode === 'battle-royale';
+
+        this.hp = type === 'sword' ? SWORD_HP : (type === 'archer' ? ARCHER_HP : (type === 'mage' ? MAGE_HP : (type === 'scythe' ? SCYTHE_HP : ICE_HP)));
+        if (isBattleRoyale) {
+            this.hp *= 2;
+        }
         this.maxHp = this.hp;
         this.vx = 0;
         this.vy = 0;
         this.speedMultiplier = 1;
-        this.boostMultiplier = 1; // 加速区加成
+        this.boostSpeedAdd = 0; // 加速区额外速度
         this.totalDamage = 0; // 累计伤害
-
-        // 根据游戏模式设置伤害值
-        const isBattleRoyale = gameMode === 'battle-royale';
+        this.slowTimer = 0; // 被冰锥命中的减速计时器
 
         // 类型专属属性初始化
         if (type === 'sword') {
@@ -101,6 +113,10 @@ class Ball {
             this.bladeSpeed = 3;
             this.bladeCooldown = 0;
             this.bladeLastHitTime = 0; // 使用时间戳
+            // 攻击冷却相关（混战模式成长用）
+            this.attackInterval = 1.0;
+            this.minAttackInterval = 0.5;
+            this.attackSpeedUpTimer = 0;
         } else if (type === 'archer') {
             this.arrows = [];
             this.shootInterval = 1;
@@ -117,6 +133,7 @@ class Ball {
             this.nextFireballCount = 3;
             this.fireballCooldown = 0;
             this.fireballHitCooldown = 0; // 混战模式用：每轮攻击命中冷却
+            this.mageDamageBoosted = false; // 一次攻击周期内是否已增加过伤害
         } else if (type === 'scythe') {
             this.scythe = {
                 angle: 0,
@@ -135,6 +152,29 @@ class Ball {
             this.scytheSpeedMultiplier = 1;
             this.speedUpTimer = 0;
             this.bleedSpeedUpTimer = 0;
+            // 攻击冷却相关（混战模式成长用）
+            this.attackInterval = 1.0;
+            this.minAttackInterval = 0.5;
+            this.attackSpeedUpTimer = 0;
+            this.bleedingEffect = null; // 流血特效状态
+            this.bleedingTimer = 0;
+        } else if (type === 'ice') {
+            this.icicles = [];
+            this.shootInterval = 1.0; // 初始1/s
+            this.fireRate = 1.0; // 攻速值（/s），每次命中+0.1
+            this.baseDamage = isBattleRoyale ? ICE_DAMAGE_BATTLE : 10; // 1v1模式冰锥攻击力10
+            this.icicleSpeed = 250;
+            this.shootTimer = 0;
+            // 冰霜领域
+            this.frostAuraRadius = 80;
+            this.frostAuraGrowthTimer = 0;
+            // 减速效果
+            this.icicleSlowDuration = 2; // 冰锥命中后减速2秒
+            // 冰冻值（每个目标独立计算）
+            this.targetFreezeTimers = {}; // { targetId: { freezeMeter, isFrozen, frozenTimer, slowTimer, frostAuraCooldown } }
+            this.freezeThreshold = 100;
+            this.freezeDuration = 2;
+            this.lastHitTime = 0;
         }
     }
 
@@ -156,10 +196,45 @@ class Ball {
             ? 1
             : 1 + Math.log(1 + gameTime * 0.15) * (MAX_SPEED_MULTIPLIER - 1) / Math.log(1 + 20 * 0.15);
 
-        // 最终速度 = 基础速度 * 时间加成 * 加速区加成
-        const finalSpeedMult = speedMult * this.boostMultiplier;
-        this.x += this.vx * finalSpeedMult * dt;
-        this.y += this.vy * finalSpeedMult * dt;
+        // 被冰冻的目标完全停止
+        const myFreeze = this.getFrozenBy();
+        const isFrozen = myFreeze && myFreeze.isFrozen;
+
+        // 被冰锥命中的减速效果（25%减速）
+        let icicleSlowFactor = 1;
+        if (this.slowTimer > 0) {
+            this.slowTimer -= dt;
+            if (this.slowTimer < 0) this.slowTimer = 0;
+            icicleSlowFactor = 0.8; // 20%减速
+        }
+
+        // 冰冻时完全停止
+        if (isFrozen) {
+            icicleSlowFactor = 0;
+        }
+
+        // 冰霜领域内减速20%
+        let frostAuraSlowFactor = 1;
+        if (!isFrozen) {
+            // 检查是否在任何冰球的领域内
+            const allBalls = gameMode === 'battle-royale' ? players : [player1, player2];
+            for (const ball of allBalls) {
+                if (ball && ball.type === 'ice') {
+                    const dx = this.x - ball.x;
+                    const dy = this.y - ball.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist < BALL_RADIUS + ball.frostAuraRadius) {
+                        frostAuraSlowFactor = 0.8; // 领域内20%减速
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 基础速度 + 加速区额外速度，不超过最大上限
+        const currentSpeed = Math.min(BALL_SPEED * speedMult + this.boostSpeedAdd, MAX_SPEED_CAP) * icicleSlowFactor * frostAuraSlowFactor;
+        this.x += (this.vx / BALL_SPEED) * currentSpeed * dt;
+        this.y += (this.vy / BALL_SPEED) * currentSpeed * dt;
 
         // 墙壁碰撞检测
         const leftBound = currentBounds.x + WALL_THICKNESS;
@@ -189,6 +264,14 @@ class Ball {
             if (this.bladeCooldown > 0) {
                 this.bladeCooldown -= dt;
             }
+            // 混战模式：攻击冷却成长（每9秒减少0.1秒，最快0.5秒）
+            if (gameMode === 'battle-royale') {
+                this.attackSpeedUpTimer += dt;
+                if (this.attackSpeedUpTimer >= 9) {
+                    this.attackSpeedUpTimer = 0;
+                    this.attackInterval = Math.max(this.minAttackInterval, this.attackInterval - 0.1);
+                }
+            }
             for (let blade of this.blades) {
                 blade.radius += 2 * dt;
                 blade.angle += this.bladeSpeed * dt;
@@ -197,9 +280,12 @@ class Ball {
             this.speedUpTimer += dt;
             if (this.speedUpTimer >= 3) {
                 this.speedUpTimer = 0;
-                this.shootInterval = Math.max(this.minInterval, this.shootInterval * 0.8);
+                this.shootInterval = Math.max(this.minInterval, this.shootInterval * 0.7);
                 this.speedMultiplier += 0.2;
             }
+
+            // 弓箭伤害随时间每秒增加0.1
+            this.baseDamage += 0.1 * dt;
 
             this.shootTimer += dt;
             if (this.shootTimer >= this.shootInterval) {
@@ -232,6 +318,7 @@ class Ball {
 
             this.fireballCooldown -= dt;
             if (this.fireballCooldown <= 0) {
+                this.mageDamageBoosted = false; // 重置标志
                 this.shootFireballs();
                 this.fireballCooldown = Math.max(0.1, this.shootInterval / this.speedMultiplier);
             }
@@ -265,6 +352,15 @@ class Ball {
                 this.bleedInterval = Math.max(this.minBleedInterval, this.bleedInterval - 0.1);
             }
 
+            // 混战模式：攻击冷却成长（每9秒减少0.1秒，最快0.5秒）
+            if (gameMode === 'battle-royale') {
+                this.attackSpeedUpTimer += dt;
+                if (this.attackSpeedUpTimer >= 9) {
+                    this.attackSpeedUpTimer = 0;
+                    this.attackInterval = Math.max(this.minAttackInterval, this.attackInterval - 0.1);
+                }
+            }
+
             this.scythe.angle += this.scytheSpeed * this.scytheSpeedMultiplier * dt;
 
             this.scytheCooldown -= dt;
@@ -286,6 +382,44 @@ class Ball {
                     }
                 }
                 this.bleedCooldown = this.bleedInterval;
+            }
+
+            // 更新流血特效计时器
+            if (this.bleedingEffect === 'active') {
+                this.bleedingTimer -= dt;
+                if (this.bleedingTimer <= 0) {
+                    this.bleedingEffect = null;
+                    this.bleedingTimer = 0;
+                }
+            }
+        } else if (this.type === 'ice') {
+            // 冰霜领域成长：每3秒增加10px
+            this.frostAuraGrowthTimer += dt;
+            if (this.frostAuraGrowthTimer >= 3) {
+                this.frostAuraGrowthTimer = 0;
+                this.frostAuraRadius += 10;
+            }
+
+            this.shootTimer += dt;
+            if (this.shootTimer >= this.shootInterval) {
+                this.shootTimer = 0;
+                this.shootIcicle();
+            }
+
+            // 冰锥移动
+            for (let i = this.icicles.length - 1; i >= 0; i--) {
+                const icicle = this.icicles[i];
+                icicle.x += icicle.vx * dt;
+                icicle.y += icicle.vy * dt;
+                const leftBound = gameMode === 'battle-royale' ? WALL_THICKNESS : currentBounds.x;
+                const rightBound = gameMode === 'battle-royale' ? canvas.width - WALL_THICKNESS : currentBounds.x + currentBounds.width;
+                const topBound = gameMode === 'battle-royale' ? WALL_THICKNESS : currentBounds.y;
+                const bottomBound = gameMode === 'battle-royale' ? canvas.height - WALL_THICKNESS : currentBounds.y + currentBounds.height;
+
+                if (icicle.x < leftBound || icicle.x > rightBound ||
+                    icicle.y < topBound || icicle.y > bottomBound) {
+                    this.icicles.splice(i, 1);
+                }
             }
         }
     }
@@ -309,6 +443,29 @@ class Ball {
         });
     }
 
+    shootIcicle() {
+        const target = this.findNearestEnemy();
+        if (!target) {
+            return;
+        }
+
+        const dx = target.x - this.x;
+        const dy = target.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const vx = (dx / dist) * this.icicleSpeed;
+        const vy = (dy / dist) * this.icicleSpeed;
+
+        this.icicles.push({
+            x: this.x,
+            y: this.y,
+            vx: vx,
+            vy: vy,
+            damage: this.baseDamage,
+            size: 8,
+            targetId: target.ballId // 保存目标ID用于追踪
+        });
+    }
+
     findNearestEnemy() {
         if (gameMode === 'battle-royale') {
             let nearest = null;
@@ -327,6 +484,20 @@ class Ball {
         } else {
             return this.isPlayer1 ? player2 : player1;
         }
+    }
+
+    // 获取自己被冰冻的状态（被哪个冰球攻击）
+    getFrozenBy() {
+        // 所有类型的球都能被冰冻
+        for (let ball of gameMode === 'battle-royale' ? players : [player1, player2]) {
+            if (ball && ball.type === 'ice' && ball !== this) {
+                // 检查 ball 是否在攻击 this（通过 ballId 查找）
+                if (ball.targetFreezeTimers && ball.targetFreezeTimers[this.ballId]) {
+                    return ball.targetFreezeTimers[this.ballId];
+                }
+            }
+        }
+        return null;
     }
 
     shootFireballs() {
@@ -629,6 +800,70 @@ class Ball {
 
                 ctx.restore();
             }
+        } else if (this.type === 'ice') {
+            // 绘制冰霜领域
+            const frostGradient = ctx.createRadialGradient(this.x, this.y, BALL_RADIUS, this.x, this.y, this.frostAuraRadius);
+            frostGradient.addColorStop(0, 'rgba(100, 200, 255, 0.2)');
+            frostGradient.addColorStop(0.5, 'rgba(100, 200, 255, 0.1)');
+            frostGradient.addColorStop(1, 'rgba(100, 200, 255, 0)');
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.frostAuraRadius, 0, Math.PI * 2);
+            ctx.fillStyle = frostGradient;
+            ctx.fill();
+
+            // 冰霜领域边框
+            ctx.strokeStyle = 'rgba(100, 200, 255, 0.3)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // 冰锥绘制
+            for (let icicle of this.icicles) {
+                ctx.save();
+                ctx.translate(icicle.x, icicle.y);
+                const angle = Math.atan2(icicle.vy, icicle.vx);
+                ctx.rotate(angle);
+
+                // 冰锥光芒
+                const glowGradient = ctx.createRadialGradient(8, 0, 0, 8, 0, 15);
+                glowGradient.addColorStop(0, 'rgba(100, 200, 255, 0.4)');
+                glowGradient.addColorStop(1, 'rgba(100, 200, 255, 0)');
+                ctx.beginPath();
+                ctx.arc(8, 0, 15, 0, Math.PI * 2);
+                ctx.fillStyle = glowGradient;
+                ctx.fill();
+
+                // 冰锥身
+                ctx.beginPath();
+                ctx.moveTo(12, 0);
+                ctx.lineTo(4, 4);
+                ctx.lineTo(-8, 3);
+                ctx.lineTo(-8, -3);
+                ctx.lineTo(4, -4);
+                ctx.closePath();
+                const icicleGradient = ctx.createLinearGradient(-8, 0, 12, 0);
+                icicleGradient.addColorStop(0, '#a0e0ff');
+                icicleGradient.addColorStop(0.5, '#ffffff');
+                icicleGradient.addColorStop(1, '#80d0ff');
+                ctx.fillStyle = icicleGradient;
+                ctx.fill();
+                ctx.strokeStyle = '#60c0ff';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                // 冰晶装饰
+                ctx.beginPath();
+                ctx.moveTo(-4, -3);
+                ctx.lineTo(-4, 3);
+                ctx.moveTo(0, -3);
+                ctx.lineTo(0, 3);
+                ctx.moveTo(4, -3);
+                ctx.lineTo(4, 3);
+                ctx.strokeStyle = 'rgba(150, 220, 255, 0.5)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.restore();
+            }
         } else if (this.type === 'archer') {
             for (let arrow of this.arrows) {
                 ctx.save();
@@ -719,6 +954,140 @@ class Ball {
 
                 ctx.restore();
             }
+        }
+
+        // 流血特效
+        if (this.bleedingEffect === 'active') {
+            const time = performance.now() / 1000;
+            for (let i = 0; i < 3; i++) {
+                const angle = time * 2 + i * (Math.PI * 2 / 3);
+                const dist = BALL_RADIUS + 5 + Math.sin(time * 5 + i) * 3;
+                const dropX = this.x + Math.cos(angle) * dist;
+                const dropY = this.y + Math.sin(angle) * dist + 10;
+                const dropSize = 3 + Math.sin(time * 8 + i * 2) * 1;
+
+                // 血滴
+                ctx.beginPath();
+                ctx.arc(dropX, dropY, dropSize, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(180, 0, 0, ${0.6 + Math.sin(time * 10) * 0.3})`;
+                ctx.fill();
+            }
+
+            // 流血光芒
+            const glowGradient = ctx.createRadialGradient(this.x, this.y, BALL_RADIUS, this.x, this.y, BALL_RADIUS + 15);
+            glowGradient.addColorStop(0, 'rgba(139, 0, 0, 0)');
+            glowGradient.addColorStop(0.7, 'rgba(139, 0, 0, 0.15)');
+            glowGradient.addColorStop(1, 'rgba(139, 0, 0, 0)');
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, BALL_RADIUS + 15, 0, Math.PI * 2);
+            ctx.fillStyle = glowGradient;
+            ctx.fill();
+        }
+
+        // 被冰冻效果 - 冰块包裹（所有类型都能显示）
+        const freezeStatus = this.getFrozenBy();
+        if (freezeStatus && freezeStatus.isFrozen) {
+            const time = performance.now() / 1000;
+            const iceSize = BALL_RADIUS + 15;
+
+            // 冰块背景（半透明蓝色立方体效果）
+            ctx.save();
+            ctx.translate(this.x, this.y);
+
+            // 外层冰霜光晕
+            const outerGlow = ctx.createRadialGradient(0, 0, iceSize * 0.5, 0, 0, iceSize * 1.5);
+            outerGlow.addColorStop(0, 'rgba(150, 220, 255, 0.3)');
+            outerGlow.addColorStop(0.5, 'rgba(100, 180, 255, 0.2)');
+            outerGlow.addColorStop(1, 'rgba(50, 100, 200, 0)');
+            ctx.fillStyle = outerGlow;
+            ctx.beginPath();
+            ctx.arc(0, 0, iceSize * 1.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 冰块主体（六边形冰晶）
+            ctx.beginPath();
+            for (let i = 0; i < 6; i++) {
+                const angle = time * 0.3 + i * (Math.PI * 2 / 6);
+                const px = Math.cos(angle) * iceSize;
+                const py = Math.sin(angle) * iceSize;
+                if (i === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+
+            // 冰块渐变填充
+            const iceGradient = ctx.createRadialGradient(0, -iceSize * 0.3, 0, 0, 0, iceSize);
+            iceGradient.addColorStop(0, 'rgba(220, 245, 255, 0.7)');
+            iceGradient.addColorStop(0.5, 'rgba(150, 220, 255, 0.5)');
+            iceGradient.addColorStop(1, 'rgba(80, 160, 220, 0.4)');
+            ctx.fillStyle = iceGradient;
+            ctx.fill();
+
+            // 冰块边框
+            ctx.strokeStyle = 'rgba(200, 240, 255, 0.8)';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // 内部冰裂纹
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 4; i++) {
+                const angle1 = time * 0.5 + i * (Math.PI / 2);
+                const angle2 = angle1 + Math.PI * 0.3;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(Math.cos(angle2) * iceSize * 0.8, Math.sin(angle2) * iceSize * 0.8);
+                ctx.stroke();
+            }
+
+            // 顶部冰晶装饰
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            for (let i = 0; i < 3; i++) {
+                const a = time * 0.8 + i * (Math.PI * 2 / 3);
+                const cx = Math.cos(a) * iceSize * 0.5;
+                const cy = Math.sin(a) * iceSize * 0.5 - 5;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy - 8);
+                ctx.lineTo(cx + 5, cy);
+                ctx.lineTo(cx, cy + 8);
+                ctx.lineTo(cx - 5, cy);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            ctx.restore();
+
+            // 冰晶环绕（小冰晶）
+            for (let i = 0; i < 8; i++) {
+                const a = time * 2 + i * (Math.PI * 2 / 8);
+                const cx = this.x + Math.cos(a) * (BALL_RADIUS + 12);
+                const cy = this.y + Math.sin(a) * (BALL_RADIUS + 12);
+                ctx.beginPath();
+                ctx.moveTo(cx, cy - 6);
+                ctx.lineTo(cx + 4, cy);
+                ctx.lineTo(cx, cy + 6);
+                ctx.lineTo(cx - 4, cy);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(200, 240, 255, 0.8)';
+                ctx.fill();
+            }
+        }
+
+        // 冰冻值进度条（显示自己被哪个冰球攻击的冰冻值）
+        if (freezeStatus && freezeStatus.freezeMeter > 0 && !freezeStatus.isFrozen) {
+            const freezeBarWidth = 60;
+            const freezeBarHeight = 4;
+            const freezePercent = freezeStatus.freezeMeter / this.freezeThreshold;
+
+            ctx.fillStyle = 'rgba(50, 50, 80, 0.8)';
+            ctx.fillRect(this.x - freezeBarWidth / 2, this.y + BALL_RADIUS + 8, freezeBarWidth, freezeBarHeight);
+
+            ctx.fillStyle = 'rgba(100, 200, 255, 0.8)';
+            ctx.fillRect(this.x - freezeBarWidth / 2, this.y + BALL_RADIUS + 8, freezeBarWidth * freezePercent, freezeBarHeight);
+
+            ctx.strokeStyle = 'rgba(150, 220, 255, 0.8)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(this.x - freezeBarWidth / 2, this.y + BALL_RADIUS + 8, freezeBarWidth, freezeBarHeight);
         }
 
         // 绘制血条
@@ -824,8 +1193,11 @@ function checkScytheCollision() {
             target.hp = Math.max(0, target.hp - ball.scythe.damage);
             createHitEffect(scythe.x, scythe.y);
 
-            const targetId = ball === player1 ? 'player2' : 'player1';
+            const targetId = target.ballId; // 使用唯一ID
             ball.targetBleedTimers[targetId] = 5;
+            // 添加流血特效
+            target.bleedingEffect = 'active';
+            target.bleedingTimer = 5;
             ball.scytheCooldown = 0.5;
         }
     }
@@ -852,7 +1224,6 @@ function checkArrowCollision() {
             if (dist < BALL_RADIUS + 15) {
                 const damage = Number(arrow.damage) || 10;
                 target.hp = Math.max(0, target.hp - damage);
-                ball.totalDamage += damage; // 累计伤害（箭命中）
                 createHitEffect(arrow.x, arrow.y);
                 ball.arrows.splice(i, 1);
             }
@@ -883,11 +1254,159 @@ function checkFireballCollision() {
             if (dist < BALL_RADIUS + fireballRadius) {
                 const damage = Number(fb.damage) || 5;
                 target.hp = Math.max(0, target.hp - damage);
-                ball.totalDamage += damage; // 累计伤害（火球命中）
                 createHitEffect(fb.x, fb.y);
                 ball.fireballs.splice(i, 1);
                 ball.nextFireballCount += 1;
+                // 一次攻击周期内只增加一次伤害
+                if (!ball.mageDamageBoosted) {
+                    ball.baseDamage += 0.2;
+                    ball.mageDamageBoosted = true;
+                }
             }
+        }
+    }
+}
+
+function checkIcicleCollision() {
+    if (!player1 || !player2) return;
+
+    for (let ball of [player1, player2]) {
+        if (ball.type !== 'ice') continue;
+
+        const target = ball === player1 ? player2 : player1;
+        const targetId = target.ballId; // 使用唯一ID
+
+        // 冰冻状态存储在冰球(ball)的targetFreezeTimers中
+        // 因为是冰球对目标造成了冰冻效果
+        if (!ball.targetFreezeTimers) {
+            ball.targetFreezeTimers = {};
+        }
+        if (!ball.targetFreezeTimers[targetId]) {
+            ball.targetFreezeTimers[targetId] = {
+                freezeMeter: 0,
+                isFrozen: false,
+                frozenTimer: 0,
+                slowTimer: 0,
+                frostAuraCooldown: 0
+            };
+        }
+
+        for (let i = ball.icicles.length - 1; i >= 0; i--) {
+            const icicle = ball.icicles[i];
+            if (!icicle || !icicle.x || !icicle.y) {
+                ball.icicles.splice(i, 1);
+                continue;
+            }
+            const dx = target.x - icicle.x;
+            const dy = target.y - icicle.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            // 碰撞半径
+            if (dist < BALL_RADIUS + 15) {
+                let damage = Number(icicle.damage) || 20;
+                // 如果目标被冰冻，造成4倍伤害
+                const targetFreeze = ball.targetFreezeTimers[targetId];
+                if (targetFreeze.isFrozen) {
+                    damage *= 4;
+                }
+                target.hp = Math.max(0, target.hp - damage);
+                ball.totalDamage += damage;
+                createHitEffect(icicle.x, icicle.y);
+                ball.icicles.splice(i, 1);
+
+                // 命中敌人后：攻速+0.05/s，伤害+0.1
+                ball.fireRate += 0.05;
+                ball.shootInterval = 1 / ball.fireRate;
+                ball.baseDamage += 0.1;
+
+                // 添加冰冻值30%
+                if (!targetFreeze.isFrozen) {
+                    targetFreeze.freezeMeter += 30;
+                    ball.lastHitTime = gameTime;
+
+                    // 立即检查是否达到冰冻阈值
+                    if (targetFreeze.freezeMeter >= ball.freezeThreshold) {
+                        targetFreeze.isFrozen = true;
+                        targetFreeze.frozenTimer = ball.freezeDuration;
+                        targetFreeze.freezeMeter = 0;
+                    }
+                }
+
+                // 冰锥命中后减速效果
+                targetFreeze.slowTimer = ball.icicleSlowDuration;
+                // 同时设置目标自己的减速计时器（用于实际减速）
+                target.slowTimer = ball.icicleSlowDuration;
+            }
+        }
+    }
+}
+
+// 处理冰霜领域和冰冻值（1v1模式）- 每个目标独立计算
+function handleIceAuraAndFreeze() {
+    for (let ball of [player1, player2]) {
+        if (ball.type !== 'ice') continue;
+
+        const frostRadius = ball.frostAuraRadius;
+        const other = ball === player1 ? player2 : player1;
+        const targetId = other.ballId; // 使用唯一ID
+
+        // 冰冻状态存储在冰球(ball)的targetFreezeTimers中
+        if (!ball.targetFreezeTimers) {
+            ball.targetFreezeTimers = {};
+        }
+        if (!ball.targetFreezeTimers[targetId]) {
+            ball.targetFreezeTimers[targetId] = {
+                freezeMeter: 0,
+                isFrozen: false,
+                frozenTimer: 0,
+                slowTimer: 0,
+                frostAuraCooldown: 0 // 冰霜领域冷却计时器
+            };
+        }
+
+        const targetFreeze = ball.targetFreezeTimers[targetId];
+
+        const dx = other.x - ball.x;
+        const dy = other.y - ball.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        // 冰霜领域冷却计时器衰减
+        if (targetFreeze.frostAuraCooldown > 0) {
+            targetFreeze.frostAuraCooldown -= 1/60;
+            if (targetFreeze.frostAuraCooldown < 0) targetFreeze.frostAuraCooldown = 0;
+        }
+
+        // 检查冰霜领域
+        if (dist < BALL_RADIUS + frostRadius) {
+            // 在冰霜领域内，冷却结束时+10冰冻值
+            if (!targetFreeze.isFrozen && targetFreeze.frostAuraCooldown <= 0) {
+                targetFreeze.freezeMeter += 10;
+                targetFreeze.frostAuraCooldown = 1; // 1秒冷却
+            }
+        }
+
+        // 冰冻状态处理
+        if (targetFreeze.isFrozen) {
+            targetFreeze.frozenTimer -= 1/60;
+            if (targetFreeze.frozenTimer <= 0) {
+                console.log('[Ice-Aura] 解冻! target:', other.type, '原因: frozenTimer耗尽');
+                targetFreeze.isFrozen = false;
+                targetFreeze.frozenTimer = 0;
+                // 解冻后速度增加到150
+                const angle = Math.random() * Math.PI * 2;
+                other.vx = Math.cos(angle) * 150;
+                other.vy = Math.sin(angle) * 150;
+            }
+        } else {
+            // 冰冻值不会衰减，只通过冰锥命中和冰霜领域累积
+        }
+
+
+        // 检查冰冻值是否达到阈值
+        if (!targetFreeze.isFrozen && targetFreeze.freezeMeter >= ball.freezeThreshold) {
+            targetFreeze.isFrozen = true;
+            targetFreeze.frozenTimer = ball.freezeDuration;
+            targetFreeze.freezeMeter = 0;
         }
     }
 }
@@ -942,11 +1461,34 @@ function updateUI() {
             if (p.type === 'archer') {
                 statLabel = `攻速: ${p.speedMultiplier.toFixed(1)}x`;
             } else if (p.type === 'sword') {
-                statLabel = `转速: ${p.bladeSpeed.toFixed(1)}`;
+                statLabel = `转速: ${p.bladeSpeed.toFixed(1)} | 间隔: ${p.attackInterval.toFixed(1)}s`;
             } else if (p.type === 'scythe') {
-                statLabel = `转速: ${(p.scytheSpeed * p.scytheSpeedMultiplier).toFixed(1)}`;
+                statLabel = `转速: ${(p.scytheSpeed * p.scytheSpeedMultiplier).toFixed(1)} | 间隔: ${p.attackInterval.toFixed(1)}s`;
             } else if (p.type === 'mage') {
                 statLabel = `火球: ${p.nextFireballCount}`;
+            } else if (p.type === 'ice') {
+                statLabel = `射速: ${(1/p.shootInterval).toFixed(1)}/s | 领域: ${p.frostAuraRadius.toFixed(0)}`;
+                // 冰冻值显示
+                const freezeStatus = p.getFrozenBy();
+                if (freezeStatus && freezeStatus.freezeMeter > 0 && !freezeStatus.isFrozen) {
+                    statLabel += ` | 冰冻值: ${freezeStatus.freezeMeter.toFixed(0)}%`;
+                }
+            }
+
+            // 获取单次伤害
+            let atkDmg = '0';
+            if (p.type === 'sword') {
+                atkDmg = (p.blades && p.blades[0]) ? p.blades[0].damage.toFixed(1) : '0';
+            } else if (p.type === 'scythe') {
+                atkDmg = `${p.scythe ? p.scythe.damage.toFixed(1) : '0'}/${p.bleedDamage.toFixed(1)}`;
+            } else if (p.type === 'ice') {
+                atkDmg = p.baseDamage ? p.baseDamage.toFixed(1) : '0';
+                const freezeStatus = p.getFrozenBy();
+                if (freezeStatus && freezeStatus.isFrozen) {
+                    atkDmg += '(冰冻5x)';
+                }
+            } else {
+                atkDmg = p.baseDamage ? p.baseDamage.toFixed(1) : '0';
             }
 
             const borderColor = p.color;
@@ -957,6 +1499,7 @@ function updateUI() {
                     <div class="player-hp">生命: ${hp}</div>
                     <div class="player-stat">${statLabel}</div>
                     <div class="player-damage">伤害: ${totalDmg}</div>
+                    <div class="player-atk">攻击: ${atkDmg}</div>
                 </div>
             `;
         }
@@ -970,19 +1513,33 @@ function updateUI() {
 
         const p1Stat = player1 ? getPlayerStat(player1) : '';
         const p2Stat = player2 ? getPlayerStat(player2) : '';
+        const p1AtkInterval = player1 ? getPlayerAttackInterval(player1) : '';
+        const p2AtkInterval = player2 ? getPlayerAttackInterval(player2) : '';
+        const p1IceStat = player1 ? getPlayerIceStat(player1) : '';
+        const p2IceStat = player2 ? getPlayerIceStat(player2) : '';
+
+        // 获取单次伤害
+        const p1Atk = player1 ? getBallAtkDamage(player1) : '0';
+        const p2Atk = player2 ? getBallAtkDamage(player2) : '0';
 
         gameInfo.innerHTML = `
             <div class="player-info p1">
                 <div class="player-name">${getBallTypeName(player1Type)} (你)</div>
                 <div class="player-hp">生命: ${p1Hp.toFixed(0)}</div>
                 <div class="player-stat">${p1Stat}</div>
+                <div class="player-ice-stat">${p1IceStat}</div>
+                <div class="player-atk-interval">${p1AtkInterval}</div>
                 <div class="player-damage">伤害: ${p1Dmg}</div>
+                <div class="player-atk">攻击: ${p1Atk}</div>
             </div>
             <div class="player-info p2">
                 <div class="player-name">${getBallTypeName(player2Type)}</div>
                 <div class="player-hp">生命: ${p2Hp.toFixed(0)}</div>
                 <div class="player-stat">${p2Stat}</div>
+                <div class="player-ice-stat">${p2IceStat}</div>
+                <div class="player-atk-interval">${p2AtkInterval}</div>
                 <div class="player-damage">伤害: ${p2Dmg}</div>
+                <div class="player-atk">攻击: ${p2Atk}</div>
             </div>
         `;
     }
@@ -1000,6 +1557,37 @@ function getPlayerStat(ball) {
         return `火球: ${ball.nextFireballCount}`;
     }
     return '';
+}
+
+function getPlayerAttackInterval(ball) {
+    if (!ball) return '';
+    if (ball.type === 'sword' || ball.type === 'scythe') {
+        return `攻击间隔: ${ball.attackInterval.toFixed(1)}s`;
+    }
+    return '';
+}
+
+function getBallAtkDamage(ball) {
+    if (!ball) return '0';
+    if (ball.type === 'sword') {
+        return (ball.blades && ball.blades[0]) ? ball.blades[0].damage.toFixed(1) : '0';
+    } else if (ball.type === 'scythe') {
+        return `${(ball.scythe ? ball.scythe.damage.toFixed(1) : '0')}/${ball.bleedDamage.toFixed(1)}`;
+    } else if (ball.type === 'ice') {
+        let dmg = ball.baseDamage ? ball.baseDamage.toFixed(1) : '0';
+        const freezeStatus = ball.getFrozenBy();
+        if (freezeStatus && freezeStatus.isFrozen) {
+            dmg += '(冰冻5x)';
+        }
+        return dmg;
+    } else {
+        return ball.baseDamage ? ball.baseDamage.toFixed(1) : '0';
+    }
+}
+
+function getPlayerIceStat(ball) {
+    if (!ball || ball.type !== 'ice') return '';
+    return `射速: ${(1/ball.shootInterval).toFixed(1)}/s | 领域: ${ball.frostAuraRadius.toFixed(0)}`;
 }
 
 // 游戏结束检测
@@ -1031,6 +1619,24 @@ function endGame(player1Wins) {
     const winnerType = player1Wins ? player1Type : player2Type;
     const winnerName = getBallTypeName(winnerType);
     document.getElementById('result-text').textContent = `${winnerName}获胜!`;
+
+    // 显示伤害统计
+    const damageStats = document.getElementById('damage-stats');
+    let statsHtml = '<table class="damage-table"><tr><th>玩家</th><th>类型</th><th>总伤害</th></tr>';
+    const p1Total = player1 && player1.totalDamage ? player1.totalDamage.toFixed(0) : '0';
+    const p2Total = player2 && player2.totalDamage ? player2.totalDamage.toFixed(0) : '0';
+    statsHtml += `<tr>
+        <td>${getBallTypeName(player1Type)} (你)</td>
+        <td>${getBallTypeName(player1Type)}</td>
+        <td>${p1Total}</td>
+    </tr>`;
+    statsHtml += `<tr>
+        <td>${getBallTypeName(player2Type)}</td>
+        <td>${getBallTypeName(player2Type)}</td>
+        <td>${p2Total}</td>
+    </tr>`;
+    statsHtml += '</table>';
+    damageStats.innerHTML = statsHtml;
 }
 
 function endBattleRoyaleGame(winner) {
@@ -1041,6 +1647,9 @@ function endBattleRoyaleGame(winner) {
     resultScreen.className = winner.isPlayer1 ? 'p1-wins' : 'p2-wins';
     const winnerName = getBallTypeName(winner.type);
     document.getElementById('result-text').textContent = `${winnerName}获胜!`;
+
+    // 显示伤害统计
+    showDamageStats();
 }
 
 // 混战模式碰撞检测 - 球球弹性碰撞（动量守恒）
@@ -1098,7 +1707,7 @@ function checkBattleRoyaleCollisions() {
                 const target = p1.type === 'sword' ? p2 : p1;
 
                 // 使用时间戳判断是否在冷却中
-                if (gameTime - attacker.bladeLastHitTime < 1.0) continue;
+                if (gameTime - attacker.bladeLastHitTime < attacker.attackInterval) continue;
 
                 const blades = attacker.getBladePositions();
                 let hitThisFrame = false;
@@ -1117,6 +1726,7 @@ function checkBattleRoyaleCollisions() {
                     const damage = attacker.blades[0].damage;
                     target.hp = Math.max(0, target.hp - damage);
                     attacker.totalDamage += damage; // 累计伤害
+                    attacker.blades[0].damage += 0.5; // 刀球命中伤害成长
                     createHitEffect(target.x, target.y);
                     attacker.bladeSpeed += 0.3;
                     attacker.bladeLastHitTime = gameTime;
@@ -1128,7 +1738,7 @@ function checkBattleRoyaleCollisions() {
                 const attacker = p1.type === 'scythe' ? p1 : p2;
                 const target = p1.type === 'scythe' ? p2 : p1;
 
-                if (gameTime - attacker.scytheLastHitTime < 1.0) continue;
+                if (gameTime - attacker.scytheLastHitTime < attacker.attackInterval) continue;
 
                 const scythe = attacker.getScythePosition();
                 if (!scythe) continue;
@@ -1146,8 +1756,11 @@ function checkBattleRoyaleCollisions() {
                     attacker.totalDamage += damage; // 累计伤害（碰撞）
                     createHitEffect(scythe.x, scythe.y);
 
-                    const targetId = target.isPlayer1 ? 'player2' : 'player1';
+                    const targetId = target.ballId; // 使用唯一ID
                     attacker.targetBleedTimers[targetId] = 5;
+                    // 添加流血特效
+                    target.bleedingEffect = 'active';
+                    target.bleedingTimer = 5;
                     attacker.scytheLastHitTime = gameTime;
                 }
             }
@@ -1157,6 +1770,7 @@ function checkBattleRoyaleCollisions() {
 
 // 混战模式投射物碰撞检测
 function checkBattleRoyaleProjectileCollisions() {
+    // 弓箭和火球碰撞
     for (let i = 0; i < players.length; i++) {
         const ball = players[i];
         if (ball.type !== 'archer' && ball.type !== 'mage') continue;
@@ -1209,6 +1823,11 @@ function checkBattleRoyaleProjectileCollisions() {
                         ball.totalDamage += damage; // 累计伤害（火球命中）
                         createHitEffect(fb.x, fb.y);
                         ball.fireballs.splice(k, 1);
+                        // 一次攻击周期内只增加一次伤害
+                        if (!ball.mageDamageBoosted) {
+                            ball.baseDamage += 0.2;
+                            ball.mageDamageBoosted = true;
+                        }
                         // 混战模式：每轮攻击命中只+1，而不是每颗火球+1
                         if (ball.fireballHitCooldown <= 0) {
                             ball.nextFireballCount += 1;
@@ -1216,6 +1835,146 @@ function checkBattleRoyaleProjectileCollisions() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // 冰锥碰撞（单独处理）
+    for (let i = 0; i < players.length; i++) {
+        const ball = players[i];
+        if (ball.type !== 'ice') continue;
+
+        for (let j = 0; j < players.length; j++) {
+            if (i === j) continue;
+            const target = players[j];
+            const targetId = target.ballId; // 使用唯一ID
+
+            // 冰冻状态存储在冰球(ball)的targetFreezeTimers中
+            if (!ball.targetFreezeTimers) {
+                ball.targetFreezeTimers = {};
+            }
+            if (!ball.targetFreezeTimers[targetId]) {
+                ball.targetFreezeTimers[targetId] = {
+                    freezeMeter: 0,
+                    isFrozen: false,
+                    frozenTimer: 0,
+                    slowTimer: 0,
+                    frostAuraCooldown: 0
+                };
+            }
+
+            for (let k = ball.icicles.length - 1; k >= 0; k--) {
+                const icicle = ball.icicles[k];
+                if (!icicle || !icicle.x || !icicle.y) {
+                    ball.icicles.splice(k, 1);
+                    continue;
+                }
+                const dx = target.x - icicle.x;
+                const dy = target.y - icicle.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                if (dist < BALL_RADIUS + 15) {
+                    let damage = icicle.damage || 10;
+                    // 如果目标被冰冻，造成4倍伤害
+                    const targetFreeze = ball.targetFreezeTimers[targetId];
+                    if (targetFreeze.isFrozen) {
+                        damage *= 4;
+                    }
+                    target.hp = Math.max(0, target.hp - damage);
+                    ball.totalDamage += damage;
+                    createHitEffect(icicle.x, icicle.y);
+                    ball.icicles.splice(k, 1);
+
+                    // 命中敌人后：攻速+0.05/s，伤害+0.1
+                    ball.fireRate += 0.05;
+                    ball.shootInterval = 1 / ball.fireRate;
+                    ball.baseDamage += 0.1;
+
+                    // 添加冰冻值30%
+                    if (!targetFreeze.isFrozen) {
+                        targetFreeze.freezeMeter += 30;
+                        ball.lastHitTime = gameTime;
+
+                        // 立即检查是否达到冰冻阈值
+                        if (targetFreeze.freezeMeter >= ball.freezeThreshold) {
+                            targetFreeze.isFrozen = true;
+                            targetFreeze.frozenTimer = ball.freezeDuration;
+                            targetFreeze.freezeMeter = 0;
+                        }
+                    }
+
+                    // 冰锥命中后减速效果
+                    targetFreeze.slowTimer = ball.icicleSlowDuration;
+                    // 同时设置目标自己的减速计时器（用于实际减速）
+                    target.slowTimer = ball.icicleSlowDuration;
+                }
+            }
+        }
+    }
+
+    // 处理冰霜领域和冰冻值（每个目标的冰冻状态独立计算）
+    for (let ball of players) {
+        if (ball.type !== 'ice') continue;
+
+        const frostRadius = ball.frostAuraRadius;
+        for (let target of players) {
+            if (ball === target) continue;
+
+            const targetId = target.ballId; // 使用唯一ID
+
+            // 冰冻状态存储在冰球(ball)的targetFreezeTimers中
+            if (!ball.targetFreezeTimers) {
+                ball.targetFreezeTimers = {};
+            }
+            if (!ball.targetFreezeTimers[targetId]) {
+                ball.targetFreezeTimers[targetId] = {
+                    freezeMeter: 0,
+                    isFrozen: false,
+                    frozenTimer: 0,
+                    slowTimer: 0,
+                    frostAuraCooldown: 0
+                };
+            }
+
+            const targetFreeze = ball.targetFreezeTimers[targetId];
+
+            const dx = target.x - ball.x;
+            const dy = target.y - ball.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            // 冰霜领域冷却计时器衰减
+            if (targetFreeze.frostAuraCooldown > 0) {
+                targetFreeze.frostAuraCooldown -= 1/60;
+                if (targetFreeze.frostAuraCooldown < 0) targetFreeze.frostAuraCooldown = 0;
+            }
+
+            // 检查冰霜领域
+            if (dist < BALL_RADIUS + frostRadius) {
+                // 在冰霜领域内，冷却结束时+10冰冻值
+                if (!targetFreeze.isFrozen && targetFreeze.frostAuraCooldown <= 0) {
+                    targetFreeze.freezeMeter += 10;
+                    targetFreeze.frostAuraCooldown = 1; // 1秒冷却
+                }
+            }
+
+            // 冰冻状态处理
+            if (targetFreeze.isFrozen) {
+                targetFreeze.frozenTimer -= 1/60;
+                if (targetFreeze.frozenTimer <= 0) {
+                    targetFreeze.isFrozen = false;
+                    targetFreeze.frozenTimer = 0;
+                    // 解冻后速度增加到150
+                    const angle = Math.random() * Math.PI * 2;
+                    target.vx = Math.cos(angle) * 150;
+                    target.vy = Math.sin(angle) * 150;
+                }
+            }
+
+            // 检查冰冻值是否达到阈值
+            if (!targetFreeze.isFrozen && targetFreeze.freezeMeter >= ball.freezeThreshold) {
+                targetFreeze.isFrozen = true;
+                targetFreeze.frozenTimer = ball.freezeDuration;
+                targetFreeze.freezeMeter = 0;
             }
         }
     }
@@ -1229,7 +1988,7 @@ function checkBattleRoyaleProjectileCollisions() {
         } else {
             for (let target of players) {
                 if (ball === target) continue;
-                const targetId = target.isPlayer1 ? 'player2' : 'player1';
+                const targetId = target.ballId; // 使用唯一ID
                 if (ball.targetBleedTimers[targetId] > 0) {
                     const damage = ball.bleedDamage;
                     target.hp = Math.max(0, target.hp - damage);
@@ -1244,10 +2003,31 @@ function checkBattleRoyaleProjectileCollisions() {
             ball.bleedCooldown = ball.bleedInterval;
         }
     }
+
+    // 处理流血特效计时器（非镰刀球需要单独更新）
+    for (let target of players) {
+        if (target.bleedingEffect === 'active') {
+            target.bleedingTimer -= 1/60;
+            if (target.bleedingTimer <= 0) {
+                target.bleedingEffect = null;
+                target.bleedingTimer = 0;
+            }
+        }
+    }
 }
 
 // 混战模式游戏结束检测
 function checkBattleRoyaleGameOver() {
+    // 用当前players的totalDamage更新快照
+    for (let p of players) {
+        for (let snapshot of battleRoyaleDamageSnapshot) {
+            if (snapshot.type === p.type && snapshot.isPlayer1 === p.isPlayer1) {
+                snapshot.totalDamage = p.totalDamage;
+                break;
+            }
+        }
+    }
+
     const alivePlayers = players.filter(p => p.hp > 0);
     if (alivePlayers.length <= 1) {
         if (alivePlayers.length === 1) {
@@ -1256,12 +2036,34 @@ function checkBattleRoyaleGameOver() {
             // 平局
             gameState = 'result';
             document.getElementById('game-screen').style.display = 'none';
-            document.getElementById('result-screen').style.display = 'block';
+            const resultScreen = document.getElementById('result-screen');
+            resultScreen.style.display = 'block';
             document.getElementById('result-text').textContent = '平局!';
+
+            // 显示伤害统计
+            showDamageStats();
         }
         return true;
     }
     return false;
+}
+
+function showDamageStats() {
+    const damageStats = document.getElementById('damage-stats');
+    let statsHtml = '<table class="damage-table"><tr><th>玩家</th><th>类型</th><th>总伤害</th></tr>';
+    const sortedPlayers = [...battleRoyaleDamageSnapshot].sort((a, b) => b.totalDamage - a.totalDamage);
+    for (const p of sortedPlayers) {
+        const typeName = getBallTypeName(p.type);
+        const ownerLabel = p.isPlayer1 ? '(你)' : '';
+        const totalDmg = p.totalDamage ? p.totalDamage.toFixed(0) : '0';
+        statsHtml += `<tr>
+            <td>${typeName}${ownerLabel}</td>
+            <td>${typeName}</td>
+            <td>${totalDmg}</td>
+        </tr>`;
+    }
+    statsHtml += '</table>';
+    damageStats.innerHTML = statsHtml;
 }
 
 // 绘制障碍物
@@ -1355,10 +2157,10 @@ function updateBoostZone(dt) {
             const dy = p.y - boostZone.y;
             const dist = Math.sqrt(dx * dx + dy * dy);
             if (dist < BALL_RADIUS + BOOST_RADIUS) {
-                // 获取加速效果，速度变为2倍（最大上限）
-                p.boostMultiplier = MAX_BOOST_MULTIPLIER;
-                // 回复20点血量
-                p.hp = Math.min(p.hp + 20, p.maxHp);
+                // 获取加速效果，额外速度增加50，不超过最大上限300
+                p.boostSpeedAdd = BOOST_SPEED_ADD;
+                // 回复120点血量
+                p.hp = Math.min(p.hp + 120, p.maxHp);
                 // 加速区消失
                 boostZone = null;
                 break;
@@ -1473,6 +2275,21 @@ function checkProjectileObstacleCollisions() {
                 }
             }
         }
+
+        // 冰锥碰撞障碍物
+        if (ball.type === 'ice') {
+            for (let i = ball.icicles.length - 1; i >= 0; i--) {
+                const icicle = ball.icicles[i];
+                for (let obs of OBSTACLES) {
+                    if (icicle.x >= obs.x && icicle.x <= obs.x + obs.width &&
+                        icicle.y >= obs.y && icicle.y <= obs.y + obs.height) {
+                        ball.icicles.splice(i, 1);
+                        createHitEffect(icicle.x, icicle.y);
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1551,6 +2368,24 @@ function gameLoop(currentTime) {
         checkScytheCollision();
         checkArrowCollision();
         checkFireballCollision();
+        checkIcicleCollision();
+        handleIceAuraAndFreeze();
+
+        // 1v1模式：更新流血特效计时器
+        if (player1 && player1.bleedingEffect === 'active') {
+            player1.bleedingTimer -= dt;
+            if (player1.bleedingTimer <= 0) {
+                player1.bleedingEffect = null;
+                player1.bleedingTimer = 0;
+            }
+        }
+        if (player2 && player2.bleedingEffect === 'active') {
+            player2.bleedingTimer -= dt;
+            if (player2.bleedingTimer <= 0) {
+                player2.bleedingEffect = null;
+                player2.bleedingTimer = 0;
+            }
+        }
     }
     updateHitEffects(dt);
     updateUI();
@@ -1579,12 +2414,15 @@ function selectMode(mode) {
     document.getElementById('selection-screen').style.display = 'block';
 
     if (mode === 'battle-royale') {
-        // 混战模式：4个球槽位，让用户选择
-        document.getElementById('selection-hint').textContent = '选择4个球（自动开始）';
-        document.getElementById('player2-panel').style.display = 'none';
+        // 混战模式：自由选择球数量
+        document.getElementById('selection-hint').textContent = '选择球（最多5个）';
+        document.getElementById('battle-royale-selection').style.display = 'block';
+        document.getElementById('pvp-selection').style.display = 'none';
+        document.getElementById('start-battle-btn').style.display = 'block';
     } else {
         document.getElementById('selection-hint').textContent = '玩家1：选择你的球类型';
-        document.getElementById('player2-panel').style.display = 'block';
+        document.getElementById('battle-royale-selection').style.display = 'none';
+        document.getElementById('pvp-selection').style.display = 'flex';
     }
 }
 
@@ -1605,18 +2443,59 @@ function handlePlayer2Select(type) {
 }
 
 function addBallToBattleRoyale(type, isPlayer1) {
-    if (selectedBallTypes.length >= 4) return;
+    if (selectedBallTypes.length >= 5) return;
 
     selectedBallTypes.push({ type, isPlayer1 });
-    highlightSelected('player1-cards', type);
 
-    if (selectedBallTypes.length === 4) {
-        setTimeout(() => {
-            startBattleRoyaleGame();
-        }, 500);
+    // 给对应卡片添加 selected class（不调用 highlightSelected，因为混战可以选择多个同类型）
+    const cards = document.querySelectorAll('#battle-royale-selection .ball-card');
+    cards.forEach(card => {
+        if (card.classList.contains(type)) {
+            card.classList.add('selected');
+        }
+    });
+
+    updateSelectedBallsDisplay();
+
+    const remaining = 5 - selectedBallTypes.length;
+    if (remaining > 0) {
+        document.getElementById('selection-hint').textContent = `选择球（还剩${remaining}个）`;
     } else {
-        document.getElementById('selection-hint').textContent = `选择第${selectedBallTypes.length + 1}个球（还剩${4 - selectedBallTypes.length}个）`;
+        document.getElementById('selection-hint').textContent = '已选满5个球';
     }
+}
+
+function updateSelectedBallsDisplay() {
+    const container = document.getElementById('selected-balls-list');
+    container.innerHTML = '';
+    const typeNames = {
+        sword: '刀球',
+        archer: '弓箭手球',
+        mage: '魔法球',
+        scythe: '镰刀球',
+        ice: '冰球'
+    };
+    const typeIcons = {
+        sword: '⚔️',
+        archer: '🏹',
+        mage: '🔥',
+        scythe: '🔪',
+        ice: '❄️'
+    };
+    for (const ball of selectedBallTypes) {
+        const tag = document.createElement('div');
+        tag.className = 'selected-ball-tag';
+        tag.innerHTML = `<span class="ball-icon">${typeIcons[ball.type]}</span><span>${typeNames[ball.type]}</span>`;
+        container.appendChild(tag);
+    }
+}
+
+function startBattleRoyaleFromSelection() {
+    if (selectedBallTypes.length < 2) {
+        document.getElementById('selection-hint').textContent = '至少需要2个球！';
+        return;
+    }
+    startBattleRoyaleGame();
 }
 
 function selectPlayer1Ball(type) {
@@ -1653,6 +2532,7 @@ function getBallTypeName(type) {
         case 'archer': return '弓箭手球';
         case 'mage': return '魔法球';
         case 'scythe': return '镰刀球';
+        case 'ice': return '冰球';
         default: return '未知';
     }
 }
@@ -1694,17 +2574,18 @@ function startBattleRoyaleGame() {
     players = [];
 
     // 球颜色数组
-    const colors = ['#4361ee', '#f72585', '#4ecdc4', '#ffa500'];
+    const colors = ['#4361ee', '#f72585', '#4ecdc4', '#ffa500', '#9b59b6'];
 
     // 根据选择的类型创建球
     const positions = [
         { x: 100, y: BATTLE_ROYALE_CANVAS_SIZE / 2 },
         { x: BATTLE_ROYALE_CANVAS_SIZE - 100, y: 100 },
         { x: BATTLE_ROYALE_CANVAS_SIZE - 100, y: BATTLE_ROYALE_CANVAS_SIZE - 100 },
-        { x: BATTLE_ROYALE_CANVAS_SIZE / 2, y: BATTLE_ROYALE_CANVAS_SIZE / 2 }
+        { x: BATTLE_ROYALE_CANVAS_SIZE / 2, y: BATTLE_ROYALE_CANVAS_SIZE / 2 },
+        { x: BATTLE_ROYALE_CANVAS_SIZE / 2, y: 100 }
     ];
 
-    for (let i = 0; i < 4 && i < selectedBallTypes.length; i++) {
+    for (let i = 0; i < 5 && i < selectedBallTypes.length; i++) {
         const { type, isPlayer1 } = selectedBallTypes[i];
         const ball = new Ball(positions[i].x, positions[i].y, type, colors[i], isPlayer1);
         ball.initVelocity();
@@ -1718,6 +2599,13 @@ function startBattleRoyaleGame() {
     hitEffects = [];
     boostZone = null;
     lastBoostTime = 0;
+    // 保存初始快照，用于游戏结束时的伤害统计
+    battleRoyaleDamageSnapshot = players.map(p => ({
+        type: p.type,
+        isPlayer1: p.isPlayer1,
+        totalDamage: 0,
+        color: p.color
+    }));
     gameState = 'playing';
     lastTime = performance.now();
 }
@@ -1727,6 +2615,7 @@ function restartGame() {
     document.getElementById('selection-screen').style.display = 'none';
     document.getElementById('result-screen').style.display = 'none';
     document.getElementById('game-screen').style.display = 'none';
+    document.getElementById('start-battle-btn').style.display = 'none';
     document.querySelectorAll('.ball-card').forEach(card => card.classList.remove('selected'));
     gameState = 'mode-selection';
     gameMode = null;
@@ -1742,6 +2631,7 @@ function restartGame() {
     player2Type = null;
     boostZone = null;
     lastBoostTime = 0;
+    selectedBallTypes = [];
 }
 
 // 启动游戏循环

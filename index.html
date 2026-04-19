@@ -29,7 +29,32 @@
     <div id="selection-screen" style="display: none;">
         <h1>小球大作战</h1>
         <p id="selection-hint">玩家1：选择你的球类型</p>
-        <div class="selection-panels">
+        <div id="battle-royale-selection" style="display: none;">
+            <div class="selected-balls" id="selected-balls-list"></div>
+            <div class="ball-cards battle-royale-cards">
+                <div class="ball-card sword" onclick="handlePlayer1Select('sword')">
+                    <div class="ball-icon">⚔️</div>
+                    <h2>刀球</h2>
+                </div>
+                <div class="ball-card archer" onclick="handlePlayer1Select('archer')">
+                    <div class="ball-icon">🏹</div>
+                    <h2>弓箭手球</h2>
+                </div>
+                <div class="ball-card mage" onclick="handlePlayer1Select('mage')">
+                    <div class="ball-icon">🔥</div>
+                    <h2>魔法球</h2>
+                </div>
+                <div class="ball-card scythe" onclick="handlePlayer1Select('scythe')">
+                    <div class="ball-icon">🔪</div>
+                    <h2>镰刀球</h2>
+                </div>
+                <div class="ball-card ice" onclick="handlePlayer1Select('ice')">
+                    <div class="ball-icon">❄️</div>
+                    <h2>冰球</h2>
+                </div>
+            </div>
+        </div>
+        <div class="selection-panels" id="pvp-selection">
             <div class="selection-panel">
                 <h3>玩家1 (蓝色)</h3>
                 <div class="ball-cards" id="player1-cards">
@@ -48,6 +73,10 @@
                     <div class="ball-card scythe" onclick="handlePlayer1Select('scythe')">
                         <div class="ball-icon">🔪</div>
                         <h2>镰刀球</h2>
+                    </div>
+                    <div class="ball-card ice" onclick="handlePlayer1Select('ice')">
+                        <div class="ball-icon">❄️</div>
+                        <h2>冰球</h2>
                     </div>
                 </div>
             </div>
@@ -70,9 +99,14 @@
                         <div class="ball-icon">🔪</div>
                         <h2>镰刀球</h2>
                     </div>
+                    <div class="ball-card ice" onclick="handlePlayer2Select('ice')">
+                        <div class="ball-icon">❄️</div>
+                        <h2>冰球</h2>
+                    </div>
                 </div>
             </div>
         </div>
+        <button id="start-battle-btn" onclick="startBattleRoyaleFromSelection()" style="display: none; margin-top: 20px; padding: 15px 40px; font-size: 18px; background: linear-gradient(135deg, #f72585, #4361ee); color: white; border: none; border-radius: 10px; cursor: pointer;">开始战斗</button>
     </div>
 
     <!-- Game Screen -->
@@ -84,6 +118,7 @@
     <!-- Result Screen -->
     <div id="result-screen">
         <h1 id="result-text">胜利!</h1>
+        <div id="damage-stats"></div>
         <button id="restart-btn" onclick="restartGame()">再来一局</button>
     </div>
     <script src="script.js"></script>

@@ -221,6 +221,60 @@ body {
     background: linear-gradient(135deg, #9b59b6, #6c3483);
 }
 
+/* Battle Royale Selection */
+#battle-royale-selection {
+    margin-bottom: 30px;
+}
+
+.selected-balls {
+    display: flex;
+    gap: 15px;
+    justify-content: center;
+    margin-bottom: 30px;
+    min-height: 60px;
+    flex-wrap: wrap;
+}
+
+.selected-ball-tag {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    background: linear-gradient(145deg, #1a1a2e, #16213e);
+    border-radius: 25px;
+    border: 2px solid #667eea;
+    color: #fff;
+    font-size: 16px;
+}
+
+.selected-ball-tag .ball-icon {
+    width: 30px;
+    height: 30px;
+    font-size: 16px;
+}
+
+.battle-royale-cards {
+    display: flex;
+    gap: 20px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.battle-royale-cards .ball-card {
+    width: 180px;
+    padding: 20px;
+}
+
+.battle-royale-cards .ball-card .ball-icon {
+    width: 60px;
+    height: 60px;
+    font-size: 28px;
+}
+
+.battle-royale-cards .ball-card h2 {
+    font-size: 20px;
+}
+
 /* Game Screen */
 #game-screen {
     display: none;
@@ -264,7 +318,8 @@ body {
 
 .player-info .player-hp,
 .player-info .player-stat,
-.player-info .player-damage {
+.player-info .player-damage,
+.player-info .player-atk {
     font-size: 13px;
     color: #ccc;
 }
@@ -272,6 +327,10 @@ body {
 .player-info .player-damage {
     color: #ff6b6b;
     font-weight: bold;
+}
+
+.player-info .player-atk {
+    color: #ffd700;
 }
 
 /* Result Screen */
@@ -307,4 +366,39 @@ body {
 #restart-btn:hover {
     transform: scale(1.1);
     box-shadow: 0 10px 30px rgba(102, 126, 234, 0.5);
+}
+
+/* 伤害统计表格 */
+.damage-table {
+    margin: 20px auto;
+    border-collapse: collapse;
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.damage-table th,
+.damage-table td {
+    padding: 12px 20px;
+    text-align: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.damage-table th {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 14px;
+}
+
+.damage-table td {
+    color: #ccc;
+    font-size: 13px;
+}
+
+.damage-table tr:last-child td {
+    border-bottom: none;
+}
+
+.damage-table tr:hover {
+    background: rgba(255, 255, 255, 0.05);
 }
